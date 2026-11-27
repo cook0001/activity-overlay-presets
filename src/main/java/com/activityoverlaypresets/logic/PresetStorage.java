@@ -5,7 +5,9 @@ import com.activityoverlaypresets.model.OverlayPreset;
 import com.activityoverlaypresets.model.PresetRollback;
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
@@ -18,9 +20,13 @@ import net.runelite.client.config.ConfigManager;
 public class PresetStorage
 {
 	public static final String CONFIG_GROUP = "activityoverlaypresets";
+	public static final int MAX_UNDO_DEPTH = 10;
+
 	private static final String KEY_PRESETS = "presets_v1";
 	private static final String KEY_ACTIVE_PRESET_ID = "active_preset_id";
-	private static final String KEY_ROLLBACK = "rollback_v1";
+	private static final String KEY_ROLLBACK_STACK = "rollback_stack_v1";
+	private static final String KEY_LEGACY_ROLLBACK = "rollback_v1";
+	private static final String KEY_ORIGINAL_BASELINE = "original_baseline_v1";
 	private static final String KEY_AUTO_PAUSED = "auto_switch_paused";
 	private static final String KEY_SELECTED_TAB = "ui_selected_tab";
 
@@ -74,22 +80,49 @@ public class PresetStorage
 		}
 	}
 
-	@Nullable
-	public PresetRollback loadRollback()
+	public Deque<PresetRollback> loadRollbackStack()
 	{
-		String raw = configManager.getConfiguration(CONFIG_GROUP, KEY_ROLLBACK);
-		return deserializeRollback(gson, raw);
+		String rawStack = configManager.getConfiguration(CONFIG_GROUP, KEY_ROLLBACK_STACK);
+		Deque<PresetRollback> stack = deserializeRollbackStack(gson, rawStack);
+		if (!stack.isEmpty())
+		{
+			return stack;
+		}
+		// Migrate single legacy rollback if present
+		PresetRollback legacy = deserializeRollback(gson, configManager.getConfiguration(CONFIG_GROUP, KEY_LEGACY_ROLLBACK));
+		if (legacy != null)
+		{
+			stack.push(legacy);
+		}
+		return stack;
 	}
 
-	public void saveRollback(@Nullable PresetRollback rollback)
+	public void saveRollbackStack(Deque<PresetRollback> stack)
 	{
-		if (rollback == null || rollback.isEmpty())
+		configManager.unsetConfiguration(CONFIG_GROUP, KEY_LEGACY_ROLLBACK);
+		if (stack == null || stack.isEmpty())
 		{
-			configManager.unsetConfiguration(CONFIG_GROUP, KEY_ROLLBACK);
+			configManager.unsetConfiguration(CONFIG_GROUP, KEY_ROLLBACK_STACK);
+			return;
+		}
+		configManager.setConfiguration(CONFIG_GROUP, KEY_ROLLBACK_STACK, serializeRollbackStack(gson, stack));
+	}
+
+	@Nullable
+	public PresetRollback loadOriginalBaseline()
+	{
+		return deserializeRollback(gson, configManager.getConfiguration(CONFIG_GROUP, KEY_ORIGINAL_BASELINE));
+	}
+
+	public void saveOriginalBaseline(@Nullable PresetRollback baseline)
+	{
+		if (baseline == null || baseline.isEmpty())
+		{
+			configManager.unsetConfiguration(CONFIG_GROUP, KEY_ORIGINAL_BASELINE);
 		}
 		else
 		{
-			configManager.setConfiguration(CONFIG_GROUP, KEY_ROLLBACK, serializeRollback(gson, rollback));
+			configManager.setConfiguration(CONFIG_GROUP, KEY_ORIGINAL_BASELINE, serializeRollback(gson, baseline));
 		}
 	}
 
@@ -186,5 +219,44 @@ public class PresetStorage
 			log.warn("Ignoring malformed preset rollback JSON", ex);
 			return null;
 		}
+	}
+
+	public static String serializeRollbackStack(Gson gson, Deque<PresetRollback> stack)
+	{
+		if (stack == null || stack.isEmpty())
+		{
+			return "[]";
+		}
+		List<PresetRollback> list = new ArrayList<>(stack);
+		return gson.toJson(list.toArray(new PresetRollback[0]));
+	}
+
+	public static Deque<PresetRollback> deserializeRollbackStack(Gson gson, @Nullable String json)
+	{
+		Deque<PresetRollback> stack = new ArrayDeque<>();
+		if (json == null || json.trim().isEmpty())
+		{
+			return stack;
+		}
+		try
+		{
+			PresetRollback[] arr = gson.fromJson(json, PresetRollback[].class);
+			if (arr == null)
+			{
+				return stack;
+			}
+			for (PresetRollback rb : arr)
+			{
+				if (rb != null && !rb.isEmpty() && stack.size() < MAX_UNDO_DEPTH)
+				{
+					stack.addLast(rb);
+				}
+			}
+		}
+		catch (JsonSyntaxException ex)
+		{
+			log.warn("Ignoring malformed rollback stack JSON", ex);
+		}
+		return stack;
 	}
 }

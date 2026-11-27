@@ -9,7 +9,6 @@ import com.activityoverlaypresets.logic.PresetStorage;
 import com.activityoverlaypresets.model.ActivityTrigger;
 import com.activityoverlaypresets.model.OverlayPreset;
 import com.activityoverlaypresets.model.PluginToggleState;
-import com.activityoverlaypresets.model.PresetRollback;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -84,7 +83,8 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 	private final JLabel activeBadge = new JLabel("No Preset");
 	private final JLabel contextLabel = new JLabel("Logged Out");
-	private final JButton revertBtn = makePillButton("Revert", CARD_ALT_BG, TEXT_MUTED, 2);
+	private final JButton revertBtn = makePillButton("Undo", CARD_ALT_BG, TEXT_MUTED, 2);
+	private final JButton originalBtn = makePillButton("Original", CARD_ALT_BG, TEXT_MUTED, 2);
 	private final JButton autoPillBtn = makePillButton("Auto: Off", CARD_ALT_BG, TEXT_MUTED, 2);
 	private final JLabel toastLabel = new JLabel(" ");
 	private final Timer toastTimer;
@@ -176,12 +176,15 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		header.add(subRow);
 		header.add(Box.createVerticalStrut(4));
 
-		JPanel quickRow = new JPanel(new GridLayout(1, 2, 4, 0));
+		JPanel quickRow = new JPanel(new GridLayout(1, 3, 4, 0));
 		quickRow.setOpaque(false);
 		quickRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-		revertBtn.setToolTipText("Restore previous plugin states and overlay positions");
+		revertBtn.setToolTipText("Undo the most recent preset switch (steps back through undo history)");
 		revertBtn.addActionListener(e -> plugin.revertLastSwitch(this::showToast));
+
+		originalBtn.setToolTipText("Restore your original plugin setup and overlay positions captured before switching presets");
+		originalBtn.addActionListener(e -> plugin.restoreOriginalBaseline(this::showToast));
 
 		autoPillBtn.setToolTipText("Toggle or resume automatic activity switching");
 		autoPillBtn.addActionListener(e -> {
@@ -203,6 +206,7 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		});
 
 		quickRow.add(revertBtn);
+		quickRow.add(originalBtn);
 		quickRow.add(autoPillBtn);
 		header.add(quickRow);
 		header.add(Box.createVerticalStrut(6));
@@ -503,11 +507,17 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 			contextLabel.setToolTipText("Detected: " + label + " (Region " + ctx.getRegionId() + ")");
 		}
 
-		PresetRollback rb = plugin.getLastRollback();
-		boolean canRevert = rb != null && !rb.isEmpty();
+		int undoDepth = plugin.getUndoDepth();
+		boolean canRevert = undoDepth > 0;
+		revertBtn.setText(canRevert ? "Undo (" + undoDepth + ")" : "Undo");
 		revertBtn.setEnabled(canRevert);
 		revertBtn.setForeground(canRevert ? AMBER : TEXT_MUTED);
 		revertBtn.setBackground(canRevert ? new Color(64, 48, 28) : CARD_ALT_BG);
+
+		boolean hasBaseline = plugin.hasOriginalBaseline();
+		originalBtn.setEnabled(hasBaseline);
+		originalBtn.setForeground(hasBaseline ? SKY : TEXT_MUTED);
+		originalBtn.setBackground(hasBaseline ? new Color(28, 50, 68) : CARD_ALT_BG);
 
 		if (!config.enableAutoSwitch())
 		{
@@ -743,6 +753,34 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		utilRow.add(minimalBtn);
 		utilRow.add(resetBtn);
 		card.add(utilRow);
+		card.add(Box.createVerticalStrut(5));
+
+		JPanel recoveryRow = new JPanel(new GridLayout(1, 2, 5, 0));
+		recoveryRow.setOpaque(false);
+		recoveryRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+		JButton resetPosBtn = makePillButton("Reset Positions", new Color(62, 36, 36), WARN, 4);
+		resetPosBtn.setToolTipText("Reset all Alt+Dragged overlays, Minimap, XP Tracker, and snap corners back to RuneLite defaults");
+		resetPosBtn.addActionListener(e -> {
+			int confirm = JOptionPane.showConfirmDialog(
+				this,
+				"Reset all RuneLite overlay and widget positions (including Minimap, XP Tracker, and HUD boxes) back to stock defaults?",
+				"Reset All Overlay Positions",
+				JOptionPane.YES_NO_OPTION
+			);
+			if (confirm == JOptionPane.YES_OPTION)
+			{
+				plugin.resetAllOverlayPositions(this::showToast);
+			}
+		});
+
+		JButton saveBaselineBtn = makePillButton("Save Baseline", CARD_ALT_BG, SKY, 4);
+		saveBaselineBtn.setToolTipText("Save your current plugins and overlay positions as the Original Baseline");
+		saveBaselineBtn.addActionListener(e -> plugin.updateOriginalBaseline(this::showToast));
+
+		recoveryRow.add(resetPosBtn);
+		recoveryRow.add(saveBaselineBtn);
+		card.add(recoveryRow);
 
 		return card;
 	}

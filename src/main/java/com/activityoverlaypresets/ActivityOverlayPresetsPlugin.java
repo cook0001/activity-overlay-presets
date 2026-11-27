@@ -17,8 +17,10 @@ import com.activityoverlaypresets.overlay.PresetStatusOverlay;
 import com.activityoverlaypresets.ui.ActivityOverlayPresetsPanel;
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -117,6 +119,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	private NavigationButton navButton;
 
 	private final List<OverlayPreset> presets = new ArrayList<>();
+	private final Deque<PresetRollback> rollbackStack = new ArrayDeque<>();
 	private final ActivityContextDetector contextDetector = new ActivityContextDetector();
 	private final List<HotkeyListener> hotkeyListeners = new ArrayList<>();
 
@@ -124,9 +127,8 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	@Nullable
 	private volatile String activePresetId;
 
-	@Getter
 	@Nullable
-	private volatile PresetRollback lastRollback;
+	private volatile PresetRollback originalBaseline;
 
 	@Getter
 	private volatile boolean autoSwitchPaused;
@@ -159,7 +161,12 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		{
 			activePresetId = null;
 		}
-		lastRollback = storage.loadRollback();
+		synchronized (rollbackStack)
+		{
+			rollbackStack.clear();
+			rollbackStack.addAll(storage.loadRollbackStack());
+		}
+		originalBaseline = storage.loadOriginalBaseline();
 		autoSwitchPaused = storage.loadAutoSwitchPaused();
 		contextDetector.resetDebounce();
 		clueCheckDirty = true;
@@ -371,6 +378,16 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 			SwingUtilities.invokeLater(() -> revertLastSwitch(null));
 			return;
 		}
+		if (PresetStatusOverlay.MENU_RESTORE_ORIGINAL.equals(option))
+		{
+			SwingUtilities.invokeLater(() -> restoreOriginalBaseline(null));
+			return;
+		}
+		if (PresetStatusOverlay.MENU_RESET_POSITIONS.equals(option))
+		{
+			SwingUtilities.invokeLater(() -> resetAllOverlayPositions(null));
+			return;
+		}
 		if (PresetStatusOverlay.MENU_TOGGLE_AUTO.equals(option))
 		{
 			toggleAutoSwitchEnabled();
@@ -514,12 +531,18 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		}
 
 		Runnable task = () -> {
+			if (originalBaseline == null)
+			{
+				originalBaseline = presetApplier.captureFullBaseline();
+				storage.saveOriginalBaseline(originalBaseline);
+			}
+
 			String prevActive = activePresetId;
 			ApplyResult result;
 			applyingBatch = true;
 			try
 			{
-				result = presetApplier.applyPreset(preset, prevActive);
+				result = presetApplier.applyPreset(preset, prevActive, statusOverlay);
 			}
 			finally
 			{
@@ -527,8 +550,15 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 			}
 			if (result.getRollback() != null)
 			{
-				lastRollback = result.getRollback();
-				storage.saveRollback(lastRollback);
+				synchronized (rollbackStack)
+				{
+					rollbackStack.push(result.getRollback());
+					while (rollbackStack.size() > PresetStorage.MAX_UNDO_DEPTH)
+					{
+						rollbackStack.removeLast();
+					}
+					storage.saveRollbackStack(rollbackStack);
+				}
 			}
 			activePresetId = preset.getId();
 			storage.saveActivePresetId(activePresetId);
@@ -565,14 +595,101 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		}
 	}
 
+	public int getUndoDepth()
+	{
+		synchronized (rollbackStack)
+		{
+			return rollbackStack.size();
+		}
+	}
+
+	public boolean hasOriginalBaseline()
+	{
+		PresetRollback base = originalBaseline;
+		return base != null && !base.isEmpty();
+	}
+
 	public void revertLastSwitch(@Nullable Consumer<String> onFeedback)
 	{
-		PresetRollback rb = lastRollback;
+		PresetRollback rb;
+		synchronized (rollbackStack)
+		{
+			rb = rollbackStack.peek();
+		}
 		if (rb == null || rb.isEmpty())
 		{
 			if (onFeedback != null)
 			{
-				onFeedback.accept("Nothing to revert");
+				onFeedback.accept("Nothing to undo");
+			}
+			return;
+		}
+
+		Runnable task = () -> {
+			PresetRollback popped;
+			synchronized (rollbackStack)
+			{
+				popped = rollbackStack.poll();
+				storage.saveRollbackStack(rollbackStack);
+			}
+			if (popped == null || popped.isEmpty())
+			{
+				return;
+			}
+
+			ApplyResult result;
+			applyingBatch = true;
+			try
+			{
+				result = presetApplier.revert(popped, statusOverlay);
+			}
+			finally
+			{
+				applyingBatch = false;
+			}
+			activePresetId = popped.getPreviousActivePresetId();
+			storage.saveActivePresetId(activePresetId);
+			contextDetector.resetDebounce();
+
+			// Pause Auto-Switch so it never overrides the user's manual Undo 3 ticks later
+			if (config.enableAutoSwitch())
+			{
+				autoSwitchPaused = true;
+				storage.saveAutoSwitchPaused(true);
+			}
+
+			String summary = String.format(Locale.US, "Undid %s (%d on, %d off, %d pos)",
+				popped.getAppliedPresetName(),
+				result.getEnabledCount(), result.getDisabledCount(), result.getOverlayKeysChanged());
+			if (config.showChatNotification())
+			{
+				sendChatMessage(summary);
+			}
+			if (onFeedback != null)
+			{
+				onFeedback.accept(summary);
+			}
+			scheduleFullRefresh();
+		};
+
+		if (SwingUtilities.isEventDispatchThread())
+		{
+			task.run();
+		}
+		else
+		{
+			SwingUtilities.invokeLater(task);
+		}
+	}
+
+	public void restoreOriginalBaseline(@Nullable Consumer<String> onFeedback)
+	{
+		PresetRollback baseline = originalBaseline;
+		if (baseline == null || baseline.isEmpty())
+		{
+			if (onFeedback != null)
+			{
+				onFeedback.accept("No baseline saved yet");
 			}
 			return;
 		}
@@ -582,20 +699,80 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 			applyingBatch = true;
 			try
 			{
-				result = presetApplier.revert(rb);
+				result = presetApplier.revert(baseline, statusOverlay);
 			}
 			finally
 			{
 				applyingBatch = false;
 			}
-			activePresetId = rb.getPreviousActivePresetId();
-			storage.saveActivePresetId(activePresetId);
-			lastRollback = null;
-			storage.saveRollback(null);
+			activePresetId = null;
+			storage.saveActivePresetId(null);
+			synchronized (rollbackStack)
+			{
+				rollbackStack.clear();
+				storage.saveRollbackStack(rollbackStack);
+			}
 			contextDetector.resetDebounce();
 
-			String summary = String.format(Locale.US, "Reverted (%d on, %d off, %d pos)",
+			if (config.enableAutoSwitch())
+			{
+				autoSwitchPaused = true;
+				storage.saveAutoSwitchPaused(true);
+			}
+
+			String summary = String.format(Locale.US, "Restored Original (%d on, %d off, %d pos)",
 				result.getEnabledCount(), result.getDisabledCount(), result.getOverlayKeysChanged());
+			if (config.showChatNotification())
+			{
+				sendChatMessage(summary);
+			}
+			if (onFeedback != null)
+			{
+				onFeedback.accept(summary);
+			}
+			scheduleFullRefresh();
+		};
+
+		if (SwingUtilities.isEventDispatchThread())
+		{
+			task.run();
+		}
+		else
+		{
+			SwingUtilities.invokeLater(task);
+		}
+	}
+
+	public void updateOriginalBaseline(@Nullable Consumer<String> onFeedback)
+	{
+		Runnable task = () -> {
+			originalBaseline = presetApplier.captureFullBaseline();
+			storage.saveOriginalBaseline(originalBaseline);
+			String summary = "Saved current setup as Original Baseline";
+			if (onFeedback != null)
+			{
+				onFeedback.accept(summary);
+			}
+			scheduleFullRefresh();
+		};
+
+		if (SwingUtilities.isEventDispatchThread())
+		{
+			task.run();
+		}
+		else
+		{
+			SwingUtilities.invokeLater(task);
+		}
+	}
+
+	public void resetAllOverlayPositions(@Nullable Consumer<String> onFeedback)
+	{
+		Runnable task = () -> {
+			int removed = layoutEngine.resetAllOverlayPositions(statusOverlay);
+			String summary = removed > 0
+				? "Reset " + removed + " overlay position keys to RuneLite defaults"
+				: "All overlays are already at default positions";
 			if (config.showChatNotification())
 			{
 				sendChatMessage(summary);
@@ -639,7 +816,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 
 	public void toggleMinimalMode(@Nullable Consumer<String> onFeedback)
 	{
-		if (DefaultPresets.ID_MINIMAL.equals(activePresetId) && lastRollback != null && !lastRollback.isEmpty())
+		if (DefaultPresets.ID_MINIMAL.equals(activePresetId) && getUndoDepth() > 0)
 		{
 			revertLastSwitch(onFeedback);
 		}

@@ -64,7 +64,7 @@ public class PresetStorageAndSafetyTest
 	@Test
 	public void overlayLayoutEngineStrictlyFiltersRuneLiteOverlayKeys()
 	{
-		// Must match all 6 RuneLite overlay placement suffixes and snapcorner_ keys
+		// Must match user overlay/widget placement suffixes and snapcorner_ keys
 		assertTrue(OverlayLayoutEngine.isOverlayLayoutKey("runelite.BoostsOverlay_preferredLocation"));
 		assertTrue(OverlayLayoutEngine.isOverlayLayoutKey("BoostsOverlay_preferredPosition"));
 		assertTrue(OverlayLayoutEngine.isOverlayLayoutKey("SlayerHudOverlay_preferredSize"));
@@ -73,10 +73,17 @@ public class PresetStorageAndSafetyTest
 		assertTrue(OverlayLayoutEngine.isOverlayLayoutKey("CombatBreakdownOverlay_originY"));
 		assertTrue(OverlayLayoutEngine.isOverlayLayoutKey("runelite.snapcorner_TOP_LEFT"));
 		assertTrue(OverlayLayoutEngine.isOverlayLayoutKey("snapcorner_BOTTOM_RIGHT"));
+		assertTrue(OverlayLayoutEngine.isOverlayLayoutKey("runelite.RESIZABLE_MINIMAP_STONES_WIDGET_preferredPosition"));
+
+		// Internal CornerOverlay_* frames are excluded from normal preset captures, but included in full Reset Positions
+		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey("runelite.CornerOverlay_TOP_LEFT_preferredLocation"));
+		assertTrue(OverlayLayoutEngine.isAnyOverlayResetKey("runelite.CornerOverlay_TOP_LEFT_preferredLocation"));
 
 		// Must NEVER match unrelated RuneLite client preferences
 		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey("runelite.gameSize"));
+		assertFalse(OverlayLayoutEngine.isAnyOverlayResetKey("runelite.gameSize"));
 		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey("runelite.overlayBackgroundColor"));
+		assertFalse(OverlayLayoutEngine.isAnyOverlayResetKey("runelite.overlayBackgroundColor"));
 		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey("runelite.fontType"));
 		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey("runelite.gpuplugin"));
 		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey("_preferredLocation"));
@@ -126,6 +133,16 @@ public class PresetStorageAndSafetyTest
 		assertEquals(Boolean.TRUE, restoredRb.getPreviousPluginStates().get("woodcuttingplugin"));
 		assertTrue(restoredRb.isOverlayPositionsModified());
 		assertNull(PresetStorage.deserializeRollback(gson, "{bad"));
+
+		java.util.Deque<PresetRollback> stack = new java.util.ArrayDeque<>();
+		stack.push(rb);
+		stack.push(new PresetRollback(DefaultPresets.ID_BOSSING, "Minimal", 1_700_000_001_000L,
+			Collections.singletonMap("slayerplugin", true), false, Collections.emptyMap()));
+		String stackJson = PresetStorage.serializeRollbackStack(gson, stack);
+		java.util.Deque<PresetRollback> restoredStack = PresetStorage.deserializeRollbackStack(gson, stackJson);
+		assertEquals(2, restoredStack.size());
+		assertEquals("Minimal", restoredStack.pop().getAppliedPresetName());
+		assertEquals("Bossing & Raids", restoredStack.pop().getAppliedPresetName());
 	}
 
 	@Test

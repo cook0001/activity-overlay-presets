@@ -18,6 +18,7 @@ import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.PluginInstantiationException;
 import net.runelite.client.plugins.PluginManager;
+import net.runelite.client.ui.overlay.Overlay;
 
 @Slf4j
 @Singleton
@@ -94,10 +95,35 @@ public class PresetApplier
 	}
 
 	/**
+	 * Captures a complete baseline snapshot of every manageable plugin's current enabled state
+	 * plus current RuneLite overlay positions so the user can always restore their original setup.
+	 */
+	public PresetRollback captureFullBaseline()
+	{
+		Map<String, Boolean> allStates = new LinkedHashMap<>();
+		for (PluginInfo info : listManageablePlugins())
+		{
+			allStates.put(info.getKey(), info.isEnabled());
+		}
+		Map<String, String> layout = layoutEngine.captureCurrentLayout();
+		return new PresetRollback(
+			null,
+			"Original Setup",
+			System.currentTimeMillis(),
+			allStates,
+			true,
+			layout
+		);
+	}
+
+	/**
 	 * Applies a preset's plugin toggles and optional overlay screen positions.
 	 * Must be called on the Swing EDT to match RuneLite's plugin startup/shutdown threading contract.
 	 */
-	public ApplyResult applyPreset(OverlayPreset preset, @Nullable String previousActivePresetId)
+	public ApplyResult applyPreset(
+		OverlayPreset preset,
+		@Nullable String previousActivePresetId,
+		@Nullable Overlay ownedOverlay)
 	{
 		Map<String, Plugin> byKey = indexInstalledPlugins();
 		Map<String, Boolean> previousStates = new LinkedHashMap<>();
@@ -161,7 +187,7 @@ public class PresetApplier
 
 		if (overlayChanged > 0)
 		{
-			layoutEngine.reloadActiveOverlays();
+			layoutEngine.reloadActiveOverlays(ownedOverlay);
 		}
 
 		PresetRollback rollback = (!previousStates.isEmpty() || overlayChanged > 0)
@@ -179,10 +205,10 @@ public class PresetApplier
 	}
 
 	/**
-	 * Reverts the last applied preset, restoring previous plugin states and overlay positions.
+	 * Reverts a preset switch or restores the original baseline snapshot.
 	 * Must be called on the Swing EDT.
 	 */
-	public ApplyResult revert(PresetRollback rollback)
+	public ApplyResult revert(PresetRollback rollback, @Nullable Overlay ownedOverlay)
 	{
 		if (rollback == null || rollback.isEmpty())
 		{
@@ -228,7 +254,7 @@ public class PresetApplier
 
 		if (overlayChanged > 0)
 		{
-			layoutEngine.reloadActiveOverlays();
+			layoutEngine.reloadActiveOverlays(ownedOverlay);
 		}
 
 		return new ApplyResult(enabledCount, disabledCount, overlayChanged, null);

@@ -22,7 +22,9 @@ import net.runelite.client.ui.overlay.components.LineComponent;
 public class PresetStatusOverlay extends OverlayPanel
 {
 	public static final String MENU_SWITCH_PREFIX = "Switch: ";
-	public static final String MENU_REVERT = "Revert Previous";
+	public static final String MENU_REVERT = "Undo Last Switch";
+	public static final String MENU_RESTORE_ORIGINAL = "Restore Original Setup";
+	public static final String MENU_RESET_POSITIONS = "Reset Overlay Positions";
 	public static final String MENU_TOGGLE_AUTO = "Toggle Auto-Switch";
 
 	private static final Color GOLD = new Color(240, 198, 92);
@@ -66,6 +68,8 @@ public class PresetStatusOverlay extends OverlayPanel
 			}
 		}
 		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_REVERT, "Overlay Presets"));
+		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_RESTORE_ORIGINAL, "Overlay Presets"));
+		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_RESET_POSITIONS, "Overlay Presets"));
 		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_TOGGLE_AUTO, "Overlay Presets"));
 	}
 
