@@ -84,7 +84,7 @@ public interface ActivityOverlayPresetsConfig extends Config
 	)
 	default boolean showChatNotification()
 	{
-		return false;
+		return true;
 	}
 
 	@ConfigItem(

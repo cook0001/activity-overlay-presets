@@ -12,6 +12,7 @@ public class OverlayPreset
 	private String description;
 	private boolean builtIn;
 	private boolean applyOverlayPositions;
+	private boolean positionsCaptured;
 	private ActivityTrigger autoTrigger;
 	private Map<String, PluginToggleState> pluginStates;
 	private Map<String, String> overlayPositions;
@@ -40,14 +41,15 @@ public class OverlayPreset
 		this.description = description != null ? description : "";
 		this.builtIn = builtIn;
 		this.applyOverlayPositions = applyOverlayPositions;
+		this.overlayPositions = overlayPositions != null ? new LinkedHashMap<>(overlayPositions) : new LinkedHashMap<>();
+		this.positionsCaptured = !this.overlayPositions.isEmpty();
 		this.autoTrigger = autoTrigger != null ? autoTrigger : ActivityTrigger.MANUAL_ONLY;
 		this.pluginStates = pluginStates != null ? new LinkedHashMap<>(pluginStates) : new LinkedHashMap<>();
-		this.overlayPositions = overlayPositions != null ? new LinkedHashMap<>(overlayPositions) : new LinkedHashMap<>();
 	}
 
 	public OverlayPreset copyWith(String newId, String newName, boolean newBuiltIn)
 	{
-		return new OverlayPreset(
+		OverlayPreset copy = new OverlayPreset(
 			newId,
 			newName,
 			this.category,
@@ -58,6 +60,8 @@ public class OverlayPreset
 			this.pluginStates,
 			this.overlayPositions
 		);
+		copy.setPositionsCaptured(this.positionsCaptured);
+		return copy;
 	}
 
 	public String getId()
@@ -174,6 +178,16 @@ public class OverlayPreset
 	public void setOverlayPositions(Map<String, String> snapshot)
 	{
 		this.overlayPositions = snapshot != null ? new LinkedHashMap<>(snapshot) : new LinkedHashMap<>();
+	}
+
+	public boolean isPositionsCaptured()
+	{
+		return positionsCaptured || (overlayPositions != null && !overlayPositions.isEmpty());
+	}
+
+	public void setPositionsCaptured(boolean positionsCaptured)
+	{
+		this.positionsCaptured = positionsCaptured;
 	}
 
 	public boolean hasSavedOverlayPositions()

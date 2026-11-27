@@ -45,7 +45,7 @@ public class PresetStatusOverlay extends OverlayPanel
 		this.plugin = plugin;
 		this.config = config;
 
-		setPosition(OverlayPosition.TOP_RIGHT);
+		setPosition(OverlayPosition.TOP_LEFT);
 		setPriority(Overlay.PRIORITY_LOW);
 		setLayer(OverlayLayer.ABOVE_WIDGETS);
 

@@ -172,9 +172,13 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 		contextLabel.setFont(FontManager.getRunescapeSmallFont());
 		contextLabel.setForeground(TEXT_MUTED);
+		subRow.add(contextLabel, BorderLayout.CENTER);
+		header.add(subRow);
+		header.add(Box.createVerticalStrut(4));
 
-		JPanel quickControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
-		quickControls.setOpaque(false);
+		JPanel quickRow = new JPanel(new GridLayout(1, 2, 4, 0));
+		quickRow.setOpaque(false);
+		quickRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
 		revertBtn.setToolTipText("Restore previous plugin states and overlay positions");
 		revertBtn.addActionListener(e -> plugin.revertLastSwitch(this::showToast));
@@ -198,12 +202,9 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 			}
 		});
 
-		quickControls.add(revertBtn);
-		quickControls.add(autoPillBtn);
-
-		subRow.add(contextLabel, BorderLayout.CENTER);
-		subRow.add(quickControls, BorderLayout.EAST);
-		header.add(subRow);
+		quickRow.add(revertBtn);
+		quickRow.add(autoPillBtn);
+		header.add(quickRow);
 		header.add(Box.createVerticalStrut(6));
 
 		JPanel tabsRow = new JPanel(new GridLayout(1, 3, 4, 0));
@@ -336,6 +337,19 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		comboRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
 		comboRow.add(editPresetCombo, BorderLayout.CENTER);
 
+		JPanel comboActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 3, 0));
+		comboActions.setOpaque(false);
+
+		JButton applyEditBtn = makePillButton("Apply", new Color(34, 68, 46), GOOD, 2);
+		applyEditBtn.setToolTipText("Apply this preset and any rule changes right now");
+		applyEditBtn.addActionListener(e -> {
+			OverlayPreset target = resolveEditingPreset();
+			if (target != null)
+			{
+				plugin.applyPreset(target.getId(), true, this::showToast);
+			}
+		});
+
 		JButton cloneBtn = makePillButton("Clone", CARD_ALT_BG, SKY, 2);
 		cloneBtn.setToolTipText("Duplicate this preset as a custom preset");
 		cloneBtn.addActionListener(e -> {
@@ -351,7 +365,9 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 				}
 			}
 		});
-		comboRow.add(cloneBtn, BorderLayout.EAST);
+		comboActions.add(applyEditBtn);
+		comboActions.add(cloneBtn);
+		comboRow.add(comboActions, BorderLayout.EAST);
 		top.add(comboRow);
 		top.add(Box.createVerticalStrut(4));
 
@@ -475,14 +491,14 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		ContextSnapshot ctx = plugin.getLiveContext();
 		if (!ctx.isLoggedIn())
 		{
-			contextLabel.setText("Logged Out");
+			contextLabel.setText("Detected: Logged Out");
 			contextLabel.setForeground(TEXT_MUTED);
 		}
 		else
 		{
 			ActivityTrigger primary = ActivityContextDetector.primaryTrigger(ctx);
 			String label = primary != ActivityTrigger.MANUAL_ONLY ? primary.getDisplayName() : "Free Roam";
-			contextLabel.setText(clip(label, 17));
+			contextLabel.setText("Detected: " + clip(label, 22));
 			contextLabel.setForeground(SKY);
 			contextLabel.setToolTipText("Detected: " + label + " (Region " + ctx.getRegionId() + ")");
 		}
@@ -606,9 +622,12 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 		chips.add(makeTagChip(preset.countEnabledRules() + " On", new Color(32, 58, 42), GOOD));
 		chips.add(makeTagChip(preset.countDisabledRules() + " Off", new Color(68, 34, 34), WARN));
-		if (preset.hasSavedOverlayPositions())
+		if (preset.isPositionsCaptured())
 		{
-			chips.add(makeTagChip("Pos (" + preset.getOverlayPositions().size() + ")", new Color(28, 52, 72), SKY));
+			String posLabel = preset.hasSavedOverlayPositions()
+				? "Pos (" + preset.getOverlayPositions().size() + ")"
+				: "Default Pos";
+			chips.add(makeTagChip(posLabel, new Color(28, 52, 72), SKY));
 		}
 		if (preset.getAutoTrigger() != ActivityTrigger.MANUAL_ONLY)
 		{
@@ -628,18 +647,26 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		btnRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
 		JButton applyBtn = makePillButton(
-			isActive ? "Active" : "Apply",
+			isActive ? "Re-apply" : "Apply",
 			isActive ? new Color(34, 68, 46) : new Color(34, 58, 78),
 			isActive ? GOOD : SKY,
 			4
 		);
+		applyBtn.setToolTipText(isActive ? "Re-apply this preset (syncs any edited rules or positions)" : "Apply this preset");
 		applyBtn.addActionListener(e -> plugin.applyPreset(preset.getId(), true, this::showToast));
 
 		JButton savePosBtn = makePillButton("Save Pos", CARD_ALT_BG, GOLD, 4);
 		savePosBtn.setToolTipText("Capture your current RuneLite overlay screen positions into this preset");
 		savePosBtn.addActionListener(e -> {
 			int count = plugin.captureOverlayPositionsForPreset(preset.getId());
-			showToast("Saved " + count + " layout keys to " + preset.getName());
+			if (count == 0)
+			{
+				showToast("Saved default layout (Alt+Drag overlays for custom pos)");
+			}
+			else
+			{
+				showToast("Saved " + count + " layout keys to " + preset.getName());
+			}
 		});
 
 		JButton editBtn = makePillButton("Edit", CARD_ALT_BG, Color.LIGHT_GRAY, 4);
@@ -763,10 +790,20 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		card.add(hdr);
 		card.add(Box.createVerticalStrut(4));
 
-		String status = preset.hasSavedOverlayPositions()
-			? preset.getOverlayPositions().size() + " RuneLite overlay position keys saved."
-			: "No positions saved yet. Arrange overlays with Alt+Drag, then click Capture.";
-		card.add(makeWrappingText(status, preset.hasSavedOverlayPositions() ? SKY : TEXT_MUTED));
+		String status;
+		if (preset.hasSavedOverlayPositions())
+		{
+			status = preset.getOverlayPositions().size() + " RuneLite overlay position keys saved.";
+		}
+		else if (preset.isPositionsCaptured())
+		{
+			status = "Default overlay layout saved. Switching here resets custom Alt+Drag positions.";
+		}
+		else
+		{
+			status = "No positions saved yet. Arrange overlays with Alt+Drag, then click Capture Pos.";
+		}
+		card.add(makeWrappingText(status, preset.isPositionsCaptured() ? SKY : TEXT_MUTED));
 		card.add(Box.createVerticalStrut(5));
 
 		JPanel btnRow = new JPanel(new GridLayout(1, 2, 5, 0));
@@ -776,11 +813,18 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		JButton captureBtn = makePillButton("Capture Pos", new Color(34, 58, 78), SKY, 4);
 		captureBtn.addActionListener(e -> {
 			int count = plugin.captureOverlayPositionsForPreset(preset.getId());
-			showToast("Captured " + count + " layout keys");
+			if (count == 0)
+			{
+				showToast("Saved default layout (Alt+Drag overlays for custom pos)");
+			}
+			else
+			{
+				showToast("Captured " + count + " layout keys");
+			}
 		});
 
-		JButton clearBtn = makePillButton("Clear Pos", CARD_ALT_BG, preset.hasSavedOverlayPositions() ? WARN : TEXT_MUTED, 4);
-		clearBtn.setEnabled(preset.hasSavedOverlayPositions());
+		JButton clearBtn = makePillButton("Clear Pos", CARD_ALT_BG, preset.isPositionsCaptured() ? WARN : TEXT_MUTED, 4);
+		clearBtn.setEnabled(preset.isPositionsCaptured());
 		clearBtn.addActionListener(e -> {
 			plugin.clearOverlayPositionsForPreset(preset.getId());
 			showToast("Cleared saved positions");

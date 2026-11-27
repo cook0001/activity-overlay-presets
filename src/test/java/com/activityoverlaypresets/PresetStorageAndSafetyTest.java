@@ -92,12 +92,18 @@ public class PresetStorageAndSafetyTest
 		pos.put("SlayerHudOverlay_preferredLocation", "12:48");
 		pos.put("snapcorner_TOP_LEFT", "0:0");
 		defaults.get(0).setOverlayPositions(pos);
+		defaults.get(0).setPositionsCaptured(true);
+		defaults.get(1).setOverlayPositions(Collections.emptyMap());
+		defaults.get(1).setPositionsCaptured(true);
 
 		String json = PresetStorage.serializePresets(gson, defaults);
 		List<OverlayPreset> restored = PresetStorage.deserializePresets(gson, json);
 		assertEquals(defaults.size(), restored.size());
 		assertEquals(DefaultPresets.ID_BOSSING, restored.get(0).getId());
 		assertEquals("12:48", restored.get(0).getOverlayPositions().get("SlayerHudOverlay_preferredLocation"));
+		assertTrue(restored.get(0).isPositionsCaptured());
+		assertTrue("Explicitly captured default layout (0 keys) must round-trip", restored.get(1).isPositionsCaptured());
+		assertFalse("Uncaptured starter preset must stay false", restored.get(2).isPositionsCaptured());
 		assertEquals(ActivityTrigger.BOSS_OR_RAID, restored.get(0).getAutoTrigger());
 		assertEquals(PluginToggleState.ON, restored.get(0).getPluginState("boostsplugin"));
 		assertEquals(PluginToggleState.IGNORE, restored.get(0).getPluginState("nonexistentplugin"));

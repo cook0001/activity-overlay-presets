@@ -35,9 +35,9 @@ public final class DefaultPresets
 			true,
 			ActivityTrigger.BOSS_OR_RAID,
 			rules(
-				on("boostsplugin", "timersandbuffsplugin", "timersplugin", "prayerplugin",
-					"tileindicatorsplugin", "npcindicatorsplugin", "specialcounterplugin",
-					"combatbreakdownplugin", "bosstimersplugin", "ammoplugin", "opponentinfoplugin"),
+				on("boostsplugin", "timersplugin", "prayerplugin", "tileindicatorsplugin",
+					"npcindicatorsplugin", "specialcounterplugin", "combatbreakdownplugin",
+					"bosstimersplugin", "ammoplugin", "opponentinfoplugin"),
 				off("woodcuttingplugin", "miningplugin", "fishingplugin", "agilityplugin",
 					"hunterplugin", "motherlodeplugin", "herbiboarplugin", "tithefarmplugin",
 					"cluescrollplugin", "spotfinderplugin")
@@ -55,8 +55,8 @@ public final class DefaultPresets
 			ActivityTrigger.ON_SLAYER_TASK,
 			rules(
 				on("slayerplugin", "slayeradvisorplugin", "grounditemsplugin", "boostsplugin",
-					"timersandbuffsplugin", "timersplugin", "ammoplugin", "cannonplugin",
-					"prayerplugin", "npcindicatorsplugin"),
+					"timersplugin", "ammoplugin", "cannonplugin", "prayerplugin",
+					"npcindicatorsplugin"),
 				off("woodcuttingplugin", "miningplugin", "fishingplugin", "agilityplugin",
 					"hunterplugin", "motherlodeplugin", "tithefarmplugin", "spotfinderplugin")
 			),
@@ -67,14 +67,14 @@ public final class DefaultPresets
 			ID_SKILLING,
 			"Skilling & AFK",
 			"Skilling",
-			"Enables gathering overlays, Idle Notifier, XP Tracker, and Spot Finder while clearing combat HUD clutter.",
+			"Enables gathering overlays, Ground Items, Idle Notifier, XP Tracker, and Spot Finder while clearing combat clutter.",
 			true,
 			true,
 			ActivityTrigger.SKILLING_IDLE,
 			rules(
 				on("woodcuttingplugin", "miningplugin", "fishingplugin", "agilityplugin",
 					"hunterplugin", "idlenotifierplugin", "xptrackerplugin", "spotfinderplugin",
-					"motherlodeplugin", "runecraftplugin"),
+					"motherlodeplugin", "runecraftplugin", "grounditemsplugin"),
 				off("combatbreakdownplugin", "specialcounterplugin", "bosstimersplugin",
 					"attackstylesplugin", "npcindicatorsplugin", "slayeradvisorplugin",
 					"cluescrollplugin")
@@ -86,7 +86,7 @@ public final class DefaultPresets
 			ID_CLUES,
 			"Clue Scrolls",
 			"Clues",
-			"Focuses Clue Scroll, World Map, Shortest Path, and Tile Indicators while hiding combat and skilling HUDs.",
+			"Focuses Clue Scroll, Puzzle Solver, World Map, Shortest Path, and Tile Indicators while hiding skilling HUDs.",
 			true,
 			true,
 			ActivityTrigger.HAS_CLUE_SCROLL,
@@ -107,8 +107,8 @@ public final class DefaultPresets
 			true,
 			ActivityTrigger.WILDERNESS,
 			rules(
-				on("playerindicatorsplugin", "wildernesslinesplugin", "timersandbuffsplugin",
-					"timersplugin", "boostsplugin", "prayerplugin", "tileindicatorsplugin"),
+				on("playerindicatorsplugin", "wildernesslinesplugin", "timersplugin",
+					"boostsplugin", "prayerplugin", "tileindicatorsplugin"),
 				off("woodcuttingplugin", "miningplugin", "fishingplugin", "agilityplugin",
 					"hunterplugin", "cluescrollplugin", "spotfinderplugin", "xptrackerplugin")
 			),
@@ -125,10 +125,10 @@ public final class DefaultPresets
 			ActivityTrigger.MANUAL_ONLY,
 			rules(
 				on(),
-				off("xptrackerplugin", "boostsplugin", "timersandbuffsplugin", "timersplugin",
-					"grounditemsplugin", "npcindicatorsplugin", "tileindicatorsplugin",
-					"woodcuttingplugin", "miningplugin", "fishingplugin", "agilityplugin",
-					"hunterplugin", "slayerplugin", "slayeradvisorplugin", "combatbreakdownplugin",
+				off("xptrackerplugin", "boostsplugin", "timersplugin", "grounditemsplugin",
+					"npcindicatorsplugin", "tileindicatorsplugin", "woodcuttingplugin",
+					"miningplugin", "fishingplugin", "agilityplugin", "hunterplugin",
+					"slayerplugin", "slayeradvisorplugin", "combatbreakdownplugin",
 					"tripchecklistplugin", "spotfinderplugin", "bosstimersplugin",
 					"specialcounterplugin", "cluescrollplugin", "ammoplugin")
 			),

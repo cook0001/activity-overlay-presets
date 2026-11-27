@@ -667,6 +667,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		}
 		Map<String, String> layout = layoutEngine.captureCurrentLayout();
 		preset.setOverlayPositions(layout);
+		preset.setPositionsCaptured(true);
 		preset.setApplyOverlayPositions(true);
 		persistPresets();
 		scheduleFullRefresh();
@@ -681,6 +682,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 			return;
 		}
 		preset.setOverlayPositions(Collections.emptyMap());
+		preset.setPositionsCaptured(false);
 		persistPresets();
 		scheduleFullRefresh();
 	}
@@ -755,6 +757,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 			Collections.emptyMap(),
 			pos
 		);
+		created.setPositionsCaptured(capturePositions);
 		synchronized (presets)
 		{
 			presets.add(created);

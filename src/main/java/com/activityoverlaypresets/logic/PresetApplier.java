@@ -106,7 +106,7 @@ public class PresetApplier
 
 		// Write target overlay positions before starting ON plugins so newly registered overlays
 		// read the target coordinates immediately, then reload already-active overlays afterward.
-		boolean shouldApplyPositions = preset.isApplyOverlayPositions() && preset.hasSavedOverlayPositions();
+		boolean shouldApplyPositions = preset.isApplyOverlayPositions() && preset.isPositionsCaptured();
 		Map<String, String> previousLayout = shouldApplyPositions
 			? layoutEngine.captureCurrentLayout()
 			: new LinkedHashMap<>();
