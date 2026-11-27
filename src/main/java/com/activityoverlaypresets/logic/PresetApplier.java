@@ -4,6 +4,7 @@ import com.activityoverlaypresets.model.OverlayPreset;
 import com.activityoverlaypresets.model.PluginToggleState;
 import com.activityoverlaypresets.model.PresetRollback;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -39,6 +40,8 @@ public class PresetApplier
 		int enabledCount;
 		int disabledCount;
 		int overlayKeysChanged;
+		List<String> enabledNames;
+		List<String> disabledNames;
 		@Nullable
 		PresetRollback rollback;
 
@@ -127,8 +130,8 @@ public class PresetApplier
 	{
 		Map<String, Plugin> byKey = indexInstalledPlugins();
 		Map<String, Boolean> previousStates = new LinkedHashMap<>();
-		int enabledCount = 0;
-		int disabledCount = 0;
+		List<String> enabledNames = new ArrayList<>();
+		List<String> disabledNames = new ArrayList<>();
 
 		// Write target overlay positions before starting ON plugins so newly registered overlays
 		// read the target coordinates immediately, then reload already-active overlays afterward.
@@ -158,7 +161,7 @@ public class PresetApplier
 				previousStates.put(key, true);
 				if (setPluginStateSafe(plugin, false))
 				{
-					disabledCount++;
+					disabledNames.add(displayNameOf(plugin));
 				}
 			}
 		}
@@ -180,7 +183,7 @@ public class PresetApplier
 				previousStates.put(key, false);
 				if (setPluginStateSafe(plugin, true))
 				{
-					enabledCount++;
+					enabledNames.add(displayNameOf(plugin));
 				}
 			}
 		}
@@ -201,7 +204,14 @@ public class PresetApplier
 			)
 			: null;
 
-		return new ApplyResult(enabledCount, disabledCount, overlayChanged, rollback);
+		return new ApplyResult(
+			enabledNames.size(),
+			disabledNames.size(),
+			overlayChanged,
+			Collections.unmodifiableList(enabledNames),
+			Collections.unmodifiableList(disabledNames),
+			rollback
+		);
 	}
 
 	/**
@@ -212,11 +222,11 @@ public class PresetApplier
 	{
 		if (rollback == null || rollback.isEmpty())
 		{
-			return new ApplyResult(0, 0, 0, null);
+			return new ApplyResult(0, 0, 0, Collections.emptyList(), Collections.emptyList(), null);
 		}
 		Map<String, Plugin> byKey = indexInstalledPlugins();
-		int enabledCount = 0;
-		int disabledCount = 0;
+		List<String> enabledNames = new ArrayList<>();
+		List<String> disabledNames = new ArrayList<>();
 
 		int overlayChanged = rollback.isOverlayPositionsModified()
 			? layoutEngine.writeLayoutConfig(rollback.getPreviousOverlayPositions())
@@ -231,7 +241,7 @@ public class PresetApplier
 				{
 					if (setPluginStateSafe(plugin, false))
 					{
-						disabledCount++;
+						disabledNames.add(displayNameOf(plugin));
 					}
 				}
 			}
@@ -246,7 +256,7 @@ public class PresetApplier
 				{
 					if (setPluginStateSafe(plugin, true))
 					{
-						enabledCount++;
+						enabledNames.add(displayNameOf(plugin));
 					}
 				}
 			}
@@ -257,7 +267,20 @@ public class PresetApplier
 			layoutEngine.reloadActiveOverlays(ownedOverlay);
 		}
 
-		return new ApplyResult(enabledCount, disabledCount, overlayChanged, null);
+		return new ApplyResult(
+			enabledNames.size(),
+			disabledNames.size(),
+			overlayChanged,
+			Collections.unmodifiableList(enabledNames),
+			Collections.unmodifiableList(disabledNames),
+			null
+		);
+	}
+
+	private static String displayNameOf(Plugin plugin)
+	{
+		PluginDescriptor desc = plugin.getClass().getAnnotation(PluginDescriptor.class);
+		return (desc != null && !desc.name().isEmpty()) ? desc.name() : plugin.getName();
 	}
 
 	private Map<String, Plugin> indexInstalledPlugins()

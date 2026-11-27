@@ -136,6 +136,12 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	@Getter
 	private volatile ContextSnapshot liveContext = ContextSnapshot.loggedOut();
 
+	@Getter
+	private volatile String lastActionSummary = "Ready - pick a preset or Save Pos";
+
+	@Getter
+	private volatile String lastActionTooltip = "Apply a preset to toggle overlays, or use Reset Pos to restore stock RuneLite UI positions.";
+
 	private boolean cachedHasClueScroll;
 	private boolean clueCheckDirty = true;
 	private boolean applyingBatch;
@@ -574,6 +580,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 			}
 
 			String summary = formatApplySummary(preset.getName(), result);
+			recordLastAction(summary, formatDetailsTooltip(result));
 			if (config.showChatNotification())
 			{
 				sendChatMessage(summary);
@@ -658,9 +665,10 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 				storage.saveAutoSwitchPaused(true);
 			}
 
-			String summary = String.format(Locale.US, "Undid %s (%d on, %d off, %d pos)",
+			String summary = String.format(Locale.US, "Undid %s (+%d / -%d / %d pos)",
 				popped.getAppliedPresetName(),
 				result.getEnabledCount(), result.getDisabledCount(), result.getOverlayKeysChanged());
+			recordLastAction(summary, formatDetailsTooltip(result));
 			if (config.showChatNotification())
 			{
 				sendChatMessage(summary);
@@ -720,8 +728,9 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 				storage.saveAutoSwitchPaused(true);
 			}
 
-			String summary = String.format(Locale.US, "Restored Original (%d on, %d off, %d pos)",
+			String summary = String.format(Locale.US, "Restored Original (+%d / -%d / %d pos)",
 				result.getEnabledCount(), result.getDisabledCount(), result.getOverlayKeysChanged());
+			recordLastAction(summary, formatDetailsTooltip(result));
 			if (config.showChatNotification())
 			{
 				sendChatMessage(summary);
@@ -771,8 +780,11 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		Runnable task = () -> {
 			int removed = layoutEngine.resetAllOverlayPositions(statusOverlay);
 			String summary = removed > 0
-				? "Reset " + removed + " overlay position keys to RuneLite defaults"
-				: "All overlays are already at default positions";
+				? "Reset " + removed + " UI position keys"
+				: "All overlays already at defaults";
+			recordLastAction(summary, removed > 0
+				? "Cleared " + removed + " RuneLite overlay/widget position keys and reloaded layout."
+				: "No custom overlay or widget position keys were stored.");
 			if (config.showChatNotification())
 			{
 				sendChatMessage(summary);
@@ -1042,14 +1054,46 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		statusOverlay.rebuildMenuEntries(snap);
 	}
 
+	private void recordLastAction(String summary, String tooltip)
+	{
+		this.lastActionSummary = summary;
+		this.lastActionTooltip = tooltip;
+	}
+
 	private static String formatApplySummary(String name, ApplyResult res)
 	{
 		if (!res.hasAnyChanges())
 		{
-			return "Active: " + name + " (already matched)";
+			return name + " (no changes needed)";
 		}
-		return String.format(Locale.US, "%s (%d on, %d off, %d pos)",
+		return String.format(Locale.US, "%s (+%d / -%d / %d pos)",
 			name, res.getEnabledCount(), res.getDisabledCount(), res.getOverlayKeysChanged());
+	}
+
+	private static String formatDetailsTooltip(ApplyResult res)
+	{
+		StringBuilder sb = new StringBuilder();
+		if (!res.getEnabledNames().isEmpty())
+		{
+			sb.append("Enabled: ").append(String.join(", ", res.getEnabledNames()));
+		}
+		if (!res.getDisabledNames().isEmpty())
+		{
+			if (sb.length() > 0)
+			{
+				sb.append(" | ");
+			}
+			sb.append("Disabled: ").append(String.join(", ", res.getDisabledNames()));
+		}
+		if (res.getOverlayKeysChanged() > 0)
+		{
+			if (sb.length() > 0)
+			{
+				sb.append(" | ");
+			}
+			sb.append("Positions updated: ").append(res.getOverlayKeysChanged());
+		}
+		return sb.length() > 0 ? sb.toString() : "All matching plugins and overlay positions were already in this state.";
 	}
 
 	private void sendChatMessage(String text)

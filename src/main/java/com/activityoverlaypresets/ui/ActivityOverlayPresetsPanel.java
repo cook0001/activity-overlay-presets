@@ -40,7 +40,6 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -85,9 +84,9 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 	private final JLabel contextLabel = new JLabel("Logged Out");
 	private final JButton revertBtn = makePillButton("Undo", CARD_ALT_BG, TEXT_MUTED, 2);
 	private final JButton originalBtn = makePillButton("Original", CARD_ALT_BG, TEXT_MUTED, 2);
+	private final JButton resetPosBtn = makePillButton("Reset Pos", new Color(62, 36, 36), WARN, 2);
 	private final JButton autoPillBtn = makePillButton("Auto: Off", CARD_ALT_BG, TEXT_MUTED, 2);
-	private final JLabel toastLabel = new JLabel(" ");
-	private final Timer toastTimer;
+	private final JLabel statusBarLabel = new JLabel(" ");
 
 	private final JButton[] tabButtons = new JButton[3];
 	private final JPanel contentRoot = new JPanel(new BorderLayout());
@@ -121,8 +120,6 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		this.storage = storage;
 
 		this.activeTabIndex = storage.loadSelectedTab();
-		this.toastTimer = new Timer(2400, e -> toastLabel.setText(" "));
-		this.toastTimer.setRepeats(false);
 
 		setLayout(new BorderLayout());
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -137,7 +134,6 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 	public void dispose()
 	{
-		toastTimer.stop();
 	}
 
 	private JPanel buildHeader()
@@ -176,15 +172,29 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		header.add(subRow);
 		header.add(Box.createVerticalStrut(4));
 
-		JPanel quickRow = new JPanel(new GridLayout(1, 3, 4, 0));
-		quickRow.setOpaque(false);
-		quickRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+		JPanel quickGrid = new JPanel(new GridLayout(2, 2, 4, 4));
+		quickGrid.setOpaque(false);
+		quickGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
 
 		revertBtn.setToolTipText("Undo the most recent preset switch (steps back through undo history)");
 		revertBtn.addActionListener(e -> plugin.revertLastSwitch(this::showToast));
 
 		originalBtn.setToolTipText("Restore your original plugin setup and overlay positions captured before switching presets");
 		originalBtn.addActionListener(e -> plugin.restoreOriginalBaseline(this::showToast));
+
+		resetPosBtn.setToolTipText("Snap all Alt+Dragged overlays, Minimap, XP Tracker, and snap corners back to RuneLite defaults");
+		resetPosBtn.addActionListener(e -> {
+			int confirm = JOptionPane.showConfirmDialog(
+				this,
+				"Reset all RuneLite overlay and widget positions (including Minimap, XP Tracker, and HUD boxes) back to stock defaults?",
+				"Reset All Overlay Positions",
+				JOptionPane.YES_NO_OPTION
+			);
+			if (confirm == JOptionPane.YES_OPTION)
+			{
+				plugin.resetAllOverlayPositions(this::showToast);
+			}
+		});
 
 		autoPillBtn.setToolTipText("Toggle or resume automatic activity switching");
 		autoPillBtn.addActionListener(e -> {
@@ -205,10 +215,11 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 			}
 		});
 
-		quickRow.add(revertBtn);
-		quickRow.add(originalBtn);
-		quickRow.add(autoPillBtn);
-		header.add(quickRow);
+		quickGrid.add(revertBtn);
+		quickGrid.add(originalBtn);
+		quickGrid.add(resetPosBtn);
+		quickGrid.add(autoPillBtn);
+		header.add(quickGrid);
 		header.add(Box.createVerticalStrut(6));
 
 		JPanel tabsRow = new JPanel(new GridLayout(1, 3, 4, 0));
@@ -225,11 +236,11 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		}
 		header.add(tabsRow);
 
-		toastLabel.setFont(FontManager.getRunescapeSmallFont());
-		toastLabel.setForeground(SKY);
-		toastLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-		toastLabel.setBorder(new EmptyBorder(3, 2, 0, 2));
-		header.add(toastLabel);
+		statusBarLabel.setFont(FontManager.getRunescapeSmallFont());
+		statusBarLabel.setForeground(SKY);
+		statusBarLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+		statusBarLabel.setBorder(new EmptyBorder(4, 2, 0, 2));
+		header.add(statusBarLabel);
 
 		return header;
 	}
@@ -519,6 +530,13 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		originalBtn.setForeground(hasBaseline ? SKY : TEXT_MUTED);
 		originalBtn.setBackground(hasBaseline ? new Color(28, 50, 68) : CARD_ALT_BG);
 
+		String lastSummary = plugin.getLastActionSummary();
+		if (lastSummary != null && !lastSummary.isEmpty())
+		{
+			statusBarLabel.setText(clip(lastSummary, 31));
+			statusBarLabel.setToolTipText(plugin.getLastActionTooltip());
+		}
+
 		if (!config.enableAutoSwitch())
 		{
 			autoPillBtn.setText("Auto: Off");
@@ -755,32 +773,12 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		card.add(utilRow);
 		card.add(Box.createVerticalStrut(5));
 
-		JPanel recoveryRow = new JPanel(new GridLayout(1, 2, 5, 0));
-		recoveryRow.setOpaque(false);
-		recoveryRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-		JButton resetPosBtn = makePillButton("Reset Positions", new Color(62, 36, 36), WARN, 4);
-		resetPosBtn.setToolTipText("Reset all Alt+Dragged overlays, Minimap, XP Tracker, and snap corners back to RuneLite defaults");
-		resetPosBtn.addActionListener(e -> {
-			int confirm = JOptionPane.showConfirmDialog(
-				this,
-				"Reset all RuneLite overlay and widget positions (including Minimap, XP Tracker, and HUD boxes) back to stock defaults?",
-				"Reset All Overlay Positions",
-				JOptionPane.YES_NO_OPTION
-			);
-			if (confirm == JOptionPane.YES_OPTION)
-			{
-				plugin.resetAllOverlayPositions(this::showToast);
-			}
-		});
-
-		JButton saveBaselineBtn = makePillButton("Save Baseline", CARD_ALT_BG, SKY, 4);
-		saveBaselineBtn.setToolTipText("Save your current plugins and overlay positions as the Original Baseline");
+		JButton saveBaselineBtn = makePillButton("Save Current as Original Baseline", CARD_ALT_BG, SKY, 4);
+		saveBaselineBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
+		saveBaselineBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
+		saveBaselineBtn.setToolTipText("Update the Original Baseline snapshot to your current plugins and overlay positions");
 		saveBaselineBtn.addActionListener(e -> plugin.updateOriginalBaseline(this::showToast));
-
-		recoveryRow.add(resetPosBtn);
-		recoveryRow.add(saveBaselineBtn);
-		card.add(recoveryRow);
+		card.add(saveBaselineBtn);
 
 		return card;
 	}
@@ -1178,8 +1176,8 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 	private void showToast(String message)
 	{
-		toastLabel.setText(message);
-		toastTimer.restart();
+		statusBarLabel.setText(clip(message, 31));
+		statusBarLabel.setToolTipText(message);
 	}
 
 	private static String shortTrigger(ActivityTrigger t)
