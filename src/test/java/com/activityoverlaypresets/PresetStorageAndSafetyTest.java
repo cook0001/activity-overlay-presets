@@ -88,6 +88,31 @@ public class PresetStorageAndSafetyTest
 		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey("runelite.gpuplugin"));
 		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey("_preferredLocation"));
 		assertFalse(OverlayLayoutEngine.isOverlayLayoutKey(""));
+
+		Map<String, String> prefixed = new LinkedHashMap<>();
+		prefixed.put("runelite.BoostsOverlay_preferredLocation", "10:20");
+		prefixed.put("snapcorner_TOP_LEFT", "0:0");
+		prefixed.put("runelite.CornerOverlay_TOP_LEFT_preferredLocation", "5:5");
+		prefixed.put("runelite.gameSize", "1280x720");
+		Map<String, String> normalized = OverlayLayoutEngine.normalizeLayoutKeys(prefixed);
+		assertEquals(2, normalized.size());
+		assertEquals("10:20", normalized.get("BoostsOverlay_preferredLocation"));
+		assertEquals("0:0", normalized.get("snapcorner_TOP_LEFT"));
+		assertFalse(normalized.containsKey("runelite.BoostsOverlay_preferredLocation"));
+	}
+
+	@Test
+	public void presetCopyIsolatesMutableMaps()
+	{
+		OverlayPreset original = DefaultPresets.createDefaults().get(0);
+		OverlayPreset copy = original.copy();
+		copy.setName("Modified");
+		copy.setPluginState("slayerplugin", PluginToggleState.ON);
+		copy.getOverlayPositions().put("TestOverlay_preferredLocation", "1:2");
+
+		assertEquals("Bossing & Raids", original.getName());
+		assertEquals(PluginToggleState.IGNORE, original.getPluginState("slayerplugin"));
+		assertFalse(original.getOverlayPositions().containsKey("TestOverlay_preferredLocation"));
 	}
 
 	@Test

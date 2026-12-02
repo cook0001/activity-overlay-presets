@@ -17,7 +17,7 @@ public final class ActivityContextDetector
 {
 	private static final Set<Integer> BOSS_REGION_IDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
 		9023,  // Vorkath
-		9008,  // Zulrah
+		9007, 9008, // Zulrah
 		11347, 11603, 11602, 11346, 11601, // God Wars Dungeon & Nex
 		5536,  // Alchemical Hydra
 		4883, 5140, 5395, // Cerberus
@@ -26,7 +26,7 @@ public final class ActivityContextDetector
 		9033,  // King Black Dragon
 		9116,  // Kraken
 		11851, 11850, 12363, 12362, // Abyssal Sire
-		9363,  // Thermonuclear Smoke Devil
+		9363, 9619, // Thermonuclear Smoke Devil
 		11330, // Phantom Muspah
 		7512, 7768, // Gauntlet / Corrupted Gauntlet
 		9551, 9043, 7216, // Fight Caves / Inferno / Fortis Colosseum
@@ -39,7 +39,7 @@ public final class ActivityContextDetector
 		6727,  // Grotesque Guardians
 		14489, 14745, // Araxxor
 		13210, // Scurrius
-		5782,  // Perilous Moons
+		5526, 5782, 5783, 6038, // Perilous Moons
 		11669  // Royal Titans
 	)));
 
@@ -142,12 +142,15 @@ public final class ActivityContextDetector
 		for (OverlayPreset preset : presets)
 		{
 			ActivityTrigger trigger = preset.getAutoTrigger();
-			if (trigger != ActivityTrigger.MANUAL_ONLY
-				&& active.contains(trigger)
-				&& trigger.getPriority() > bestPriority)
+			if (trigger == ActivityTrigger.MANUAL_ONLY || !active.contains(trigger))
+			{
+				continue;
+			}
+			int prio = trigger.getPriority();
+			if (prio > bestPriority || (prio == bestPriority && best != null && best.isBuiltIn() && !preset.isBuiltIn()))
 			{
 				best = preset;
-				bestPriority = trigger.getPriority();
+				bestPriority = prio;
 			}
 		}
 		return best;
@@ -158,7 +161,7 @@ public final class ActivityContextDetector
 	 * Returns the newly stable trigger when ready to auto-switch, or null if unchanged / debouncing.
 	 */
 	@Nullable
-	public ActivityTrigger pollDebouncedTrigger(
+	public synchronized ActivityTrigger pollDebouncedTrigger(
 		@Nullable ActivityTrigger candidateTrigger,
 		int requiredDebounceTicks)
 	{
@@ -195,14 +198,14 @@ public final class ActivityContextDetector
 		return null;
 	}
 
-	public void resetDebounce()
+	public synchronized void resetDebounce()
 	{
 		pendingTrigger = null;
 		pendingTicks = 0;
 		lastCommittedTrigger = null;
 	}
 
-	public void markTriggerCommitted(@Nullable ActivityTrigger trigger)
+	public synchronized void markTriggerCommitted(@Nullable ActivityTrigger trigger)
 	{
 		this.lastCommittedTrigger = trigger;
 		this.pendingTrigger = null;

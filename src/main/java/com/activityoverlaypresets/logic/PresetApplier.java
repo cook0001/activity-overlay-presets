@@ -158,9 +158,9 @@ public class PresetApplier
 			}
 			if (pluginManager.isPluginEnabled(plugin))
 			{
-				previousStates.put(key, true);
 				if (setPluginStateSafe(plugin, false))
 				{
+					previousStates.put(key, true);
 					disabledNames.add(displayNameOf(plugin));
 				}
 			}
@@ -180,9 +180,9 @@ public class PresetApplier
 			}
 			if (!pluginManager.isPluginEnabled(plugin) && !hasActiveConflict(plugin))
 			{
-				previousStates.put(key, false);
 				if (setPluginStateSafe(plugin, true))
 				{
+					previousStates.put(key, false);
 					enabledNames.add(displayNameOf(plugin));
 				}
 			}
@@ -196,6 +196,7 @@ public class PresetApplier
 		PresetRollback rollback = (!previousStates.isEmpty() || overlayChanged > 0)
 			? new PresetRollback(
 				previousActivePresetId,
+				preset.getId(),
 				preset.getName(),
 				System.currentTimeMillis(),
 				previousStates,
@@ -333,6 +334,7 @@ public class PresetApplier
 		catch (PluginInstantiationException ex)
 		{
 			log.warn("Failed to {} plugin {}", enable ? "start" : "stop", plugin.getName(), ex);
+			pluginManager.setPluginEnabled(plugin, !enable);
 			return false;
 		}
 	}

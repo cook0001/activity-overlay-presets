@@ -8,7 +8,11 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import javax.annotation.Nullable;
 import javax.inject.Inject;
 import net.runelite.api.MenuAction;
 import net.runelite.client.ui.overlay.Overlay;
@@ -33,10 +37,11 @@ public class PresetStatusOverlay extends OverlayPanel
 	private static final Color MUTED = new Color(185, 185, 185);
 	private static final int MIN_WIDTH = 128;
 	private static final int HORIZONTAL_PADDING = 22;
-	private static final int MAX_MENU_PRESETS = 6;
+	private static final int MAX_MENU_PRESETS = 16;
 
 	private final ActivityOverlayPresetsPlugin plugin;
 	private final ActivityOverlayPresetsConfig config;
+	private volatile Map<String, String> menuOptionToPresetId = Collections.emptyMap();
 
 	@Inject
 	public PresetStatusOverlay(
@@ -54,8 +59,9 @@ public class PresetStatusOverlay extends OverlayPanel
 		rebuildMenuEntries(null);
 	}
 
-	public void rebuildMenuEntries(List<OverlayPreset> presets)
+	public void rebuildMenuEntries(@Nullable List<OverlayPreset> presets)
 	{
+		Map<String, String> nextMap = new LinkedHashMap<>();
 		getMenuEntries().clear();
 		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY_CONFIG, OverlayManager.OPTION_CONFIGURE, "Overlay Presets"));
 		if (presets != null)
@@ -64,13 +70,32 @@ public class PresetStatusOverlay extends OverlayPanel
 			for (int i = 0; i < limit; i++)
 			{
 				OverlayPreset p = presets.get(i);
-				getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_SWITCH_PREFIX + p.getName(), "Overlay Presets"));
+				String baseOption = MENU_SWITCH_PREFIX + p.getName();
+				String option = baseOption;
+				if (nextMap.containsKey(option))
+				{
+					int suffix = 2;
+					while (nextMap.containsKey(baseOption + " (" + suffix + ")"))
+					{
+						suffix++;
+					}
+					option = baseOption + " (" + suffix + ")";
+				}
+				nextMap.put(option, p.getId());
+				getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, option, "Overlay Presets"));
 			}
 		}
+		menuOptionToPresetId = Collections.unmodifiableMap(nextMap);
 		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_REVERT, "Overlay Presets"));
 		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_RESTORE_ORIGINAL, "Overlay Presets"));
 		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_RESET_POSITIONS, "Overlay Presets"));
 		getMenuEntries().add(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY, MENU_TOGGLE_AUTO, "Overlay Presets"));
+	}
+
+	@Nullable
+	public String getPresetIdForMenuOption(@Nullable String option)
+	{
+		return option != null ? menuOptionToPresetId.get(option) : null;
 	}
 
 	@Override

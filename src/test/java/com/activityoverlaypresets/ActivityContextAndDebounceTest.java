@@ -107,4 +107,35 @@ public class ActivityContextAndDebounceTest
 		assertFalse(ActivityContextDetector.isClueItemName(""));
 		assertFalse(ActivityContextDetector.isClueItemName(null));
 	}
+
+	@Test
+	public void matchesNewBossRegionsAndPrefersCustomPresetsOnPriorityTie()
+	{
+		assertTrue(ActivityContextDetector.isBossRegion(9007)); // Zulrah secondary chunk
+		assertTrue(ActivityContextDetector.isBossRegion(5526)); // Perilous Moons
+		assertTrue(ActivityContextDetector.isBossRegion(5783)); // Perilous Moons
+		assertTrue(ActivityContextDetector.isBossRegion(6038)); // Perilous Moons
+		assertTrue(ActivityContextDetector.isBossRegion(9619)); // Thermy secondary chunk
+
+		List<OverlayPreset> presets = new java.util.ArrayList<>(DefaultPresets.createDefaults());
+		OverlayPreset customBoss = new OverlayPreset(
+			"custom-zulrah",
+			"Zulrah Custom",
+			"Custom",
+			"Custom Zulrah layout",
+			false,
+			true,
+			ActivityTrigger.BOSS_OR_RAID,
+			java.util.Collections.emptyMap(),
+			java.util.Collections.emptyMap()
+		);
+		presets.add(customBoss);
+
+		ContextSnapshot zulrah = ContextSnapshot.builder()
+			.loggedIn(true)
+			.regionId(9007)
+			.build();
+		assertEquals("custom-zulrah",
+			ActivityContextDetector.matchHighestPriorityPreset(zulrah, presets).getId());
+	}
 }

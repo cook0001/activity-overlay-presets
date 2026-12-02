@@ -64,6 +64,11 @@ public class OverlayPreset
 		return copy;
 	}
 
+	public OverlayPreset copy()
+	{
+		return copyWith(this.id, this.name, this.builtIn);
+	}
+
 	public String getId()
 	{
 		return id;

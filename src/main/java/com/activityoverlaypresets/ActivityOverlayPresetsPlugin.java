@@ -19,23 +19,30 @@ import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.swing.SwingUtilities;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.Actor;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
@@ -58,6 +65,7 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.OverlayMenuClicked;
 import net.runelite.client.events.PluginChanged;
+import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
@@ -115,8 +123,19 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	@Inject
 	private PresetStatusOverlay statusOverlay;
 
-	private ActivityOverlayPresetsPanel panel;
-	private NavigationButton navButton;
+	private static final Set<String> INTERNAL_CONFIG_KEYS = new HashSet<>(Arrays.asList(
+		"presets_v1",
+		"active_preset_id",
+		"rollback_stack_v1",
+		"rollback_v1",
+		"original_baseline_v1",
+		"auto_switch_paused",
+		"ui_selected_tab"
+	));
+
+	private volatile ActivityOverlayPresetsPanel panel;
+	private volatile NavigationButton navButton;
+	private volatile boolean running;
 
 	private final List<OverlayPreset> presets = new ArrayList<>();
 	private final Deque<PresetRollback> rollbackStack = new ArrayDeque<>();
@@ -156,6 +175,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
+		running = true;
 		synchronized (presets)
 		{
 			presets.clear();
@@ -180,35 +200,90 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		statusOverlay.rebuildMenuEntries(getPresetsSnapshot());
 		overlayManager.add(statusOverlay);
 
-		panel = new ActivityOverlayPresetsPanel(this, config, storage);
+		ActivityOverlayPresetsPanel createdPanel = createPanelOnEdt();
+		panel = createdPanel;
 		BufferedImage icon = ImageUtil.loadImageResource(ActivityOverlayPresetsPlugin.class, "/com/activityoverlaypresets/icon.png");
 		navButton = NavigationButton.builder()
 			.tooltip("Activity Overlay Presets")
 			.icon(icon)
 			.priority(7)
-			.panel(panel)
+			.panel(createdPanel)
 			.build();
 		clientToolbar.addNavigation(navButton);
 
 		registerHotkeys();
-		clientThread.invokeLater(this::refreshContextNow);
+		clientThread.invokeLater(() ->
+		{
+			if (running)
+			{
+				refreshContextNow();
+			}
+		});
+	}
+
+	private ActivityOverlayPresetsPanel createPanelOnEdt()
+	{
+		if (SwingUtilities.isEventDispatchThread())
+		{
+			return new ActivityOverlayPresetsPanel(this, config, storage);
+		}
+		CompletableFuture<ActivityOverlayPresetsPanel> future = new CompletableFuture<>();
+		SwingUtilities.invokeLater(() ->
+		{
+			try
+			{
+				future.complete(new ActivityOverlayPresetsPanel(this, config, storage));
+			}
+			catch (Throwable ex)
+			{
+				future.completeExceptionally(ex);
+			}
+		});
+		try
+		{
+			return future.get();
+		}
+		catch (InterruptedException ex)
+		{
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while initializing Activity Overlay Presets panel", ex);
+		}
+		catch (ExecutionException ex)
+		{
+			Throwable cause = ex.getCause();
+			if (cause instanceof RuntimeException)
+			{
+				throw (RuntimeException) cause;
+			}
+			throw new IllegalStateException("Failed to initialize Activity Overlay Presets panel", cause);
+		}
 	}
 
 	@Override
 	protected void shutDown()
 	{
+		running = false;
 		unregisterHotkeys();
 		overlayManager.remove(statusOverlay);
 
-		if (navButton != null)
+		NavigationButton nav = navButton;
+		navButton = null;
+		if (nav != null)
 		{
-			clientToolbar.removeNavigation(navButton);
-			navButton = null;
+			clientToolbar.removeNavigation(nav);
 		}
-		if (panel != null)
+		ActivityOverlayPresetsPanel p = panel;
+		panel = null;
+		if (p != null)
 		{
-			panel.dispose();
-			panel = null;
+			if (SwingUtilities.isEventDispatchThread())
+			{
+				p.dispose();
+			}
+			else
+			{
+				SwingUtilities.invokeLater(p::dispose);
+			}
 		}
 
 		contextDetector.resetDebounce();
@@ -338,8 +413,14 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 			ActivityTrigger stable = contextDetector.pollDebouncedTrigger(candidateTrigger, config.autoSwitchDebounceTicks());
 			if (stable != null && matched != null && !matched.getId().equals(activePresetId))
 			{
-				final OverlayPreset target = matched;
-				SwingUtilities.invokeLater(() -> applyPreset(target.getId(), false, null));
+				final String targetId = matched.getId();
+				SwingUtilities.invokeLater(() ->
+				{
+					if (running && config.enableAutoSwitch() && !autoSwitchPaused)
+					{
+						applyPreset(targetId, false, null);
+					}
+				});
 			}
 		}
 	}
@@ -354,9 +435,48 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	}
 
 	@Subscribe
+	public void onProfileChanged(ProfileChanged event)
+	{
+		if (!running)
+		{
+			return;
+		}
+		synchronized (presets)
+		{
+			presets.clear();
+			presets.addAll(storage.loadPresets());
+		}
+		String loadedActive = storage.loadActivePresetId();
+		if (loadedActive != null && findPresetById(loadedActive) == null)
+		{
+			loadedActive = null;
+		}
+		activePresetId = loadedActive;
+		synchronized (rollbackStack)
+		{
+			rollbackStack.clear();
+			rollbackStack.addAll(storage.loadRollbackStack());
+		}
+		originalBaseline = storage.loadOriginalBaseline();
+		autoSwitchPaused = storage.loadAutoSwitchPaused();
+		contextDetector.resetDebounce();
+		final List<OverlayPreset> snap = getPresetsSnapshot();
+		clientThread.invokeLater(() ->
+		{
+			if (running)
+			{
+				statusOverlay.rebuildMenuEntries(snap);
+				refreshContextNow();
+			}
+		});
+		scheduleFullRefresh();
+	}
+
+	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
 	{
-		if (!PresetStorage.CONFIG_GROUP.equals(event.getGroup()))
+		if (!PresetStorage.CONFIG_GROUP.equals(event.getGroup())
+			|| INTERNAL_CONFIG_KEYS.contains(event.getKey()))
 		{
 			return;
 		}
@@ -401,15 +521,10 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		}
 		if (option.startsWith(PresetStatusOverlay.MENU_SWITCH_PREFIX))
 		{
-			String targetName = option.substring(PresetStatusOverlay.MENU_SWITCH_PREFIX.length());
-			for (OverlayPreset p : getPresetsSnapshot())
+			String presetId = statusOverlay.getPresetIdForMenuOption(option);
+			if (presetId != null)
 			{
-				if (p.getName().equals(targetName))
-				{
-					final String id = p.getId();
-					SwingUtilities.invokeLater(() -> applyPreset(id, true, null));
-					return;
-				}
+				SwingUtilities.invokeLater(() -> applyPreset(presetId, true, null));
 			}
 		}
 	}
@@ -452,7 +567,10 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		boolean onSlayerTask = client.getVarpValue(VarPlayerID.SLAYER_COUNT) > 0;
 		Widget bankWidget = client.getWidget(InterfaceID.Bankmain.ITEMS);
 		boolean bankOpen = bankWidget != null && !bankWidget.isHidden();
-		boolean inCombat = local != null && local.getInteracting() != null;
+		Actor interacting = local != null ? local.getInteracting() : null;
+		boolean inCombat = interacting instanceof NPC
+			? ((NPC) interacting).getCombatLevel() > 0
+			: (inWilderness && interacting instanceof Player);
 
 		liveContext = ContextSnapshot.builder()
 			.loggedIn(true)
@@ -493,7 +611,12 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	{
 		synchronized (presets)
 		{
-			return Collections.unmodifiableList(new ArrayList<>(presets));
+			List<OverlayPreset> copy = new ArrayList<>(presets.size());
+			for (OverlayPreset p : presets)
+			{
+				copy.add(p.copy());
+			}
+			return Collections.unmodifiableList(copy);
 		}
 	}
 
@@ -506,12 +629,23 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		}
 		synchronized (presets)
 		{
-			for (OverlayPreset p : presets)
+			OverlayPreset live = findLivePresetLocked(id);
+			return live != null ? live.copy() : null;
+		}
+	}
+
+	@Nullable
+	private OverlayPreset findLivePresetLocked(@Nullable String id)
+	{
+		if (id == null)
+		{
+			return null;
+		}
+		for (OverlayPreset p : presets)
+		{
+			if (id.equals(p.getId()))
 			{
-				if (id.equals(p.getId()))
-				{
-					return p;
-				}
+				return p;
 			}
 		}
 		return null;
@@ -654,7 +788,12 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 			{
 				applyingBatch = false;
 			}
-			activePresetId = popped.getPreviousActivePresetId();
+			String restoredActive = popped.getPreviousActivePresetId();
+			if (restoredActive != null && findPresetById(restoredActive) == null)
+			{
+				restoredActive = null;
+			}
+			activePresetId = restoredActive;
 			storage.saveActivePresetId(activePresetId);
 			contextDetector.resetDebounce();
 
@@ -778,12 +917,16 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	public void resetAllOverlayPositions(@Nullable Consumer<String> onFeedback)
 	{
 		Runnable task = () -> {
-			int removed = layoutEngine.resetAllOverlayPositions(statusOverlay);
+			OverlayLayoutEngine.ResetResult res = layoutEngine.resetAllOverlayPositionsDetailed(statusOverlay);
+			int removed = res.getRemovedCount();
+			String restartNote = res.getSnapCornerCount() > 0
+				? " (restart RuneLite to reset snap corners)"
+				: "";
 			String summary = removed > 0
-				? "Reset " + removed + " UI position keys"
+				? "Reset " + removed + " UI position keys" + restartNote
 				: "All overlays already at defaults";
 			recordLastAction(summary, removed > 0
-				? "Cleared " + removed + " RuneLite overlay/widget position keys and reloaded layout."
+				? "Cleared " + removed + " RuneLite overlay/widget position keys and reloaded layout." + restartNote
 				: "No custom overlay or widget position keys were stored.");
 			if (config.showChatNotification())
 			{
@@ -828,9 +971,24 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 
 	public void toggleMinimalMode(@Nullable Consumer<String> onFeedback)
 	{
-		if (DefaultPresets.ID_MINIMAL.equals(activePresetId) && getUndoDepth() > 0)
+		if (DefaultPresets.ID_MINIMAL.equals(activePresetId))
 		{
-			revertLastSwitch(onFeedback);
+			PresetRollback top;
+			synchronized (rollbackStack)
+			{
+				top = rollbackStack.peek();
+			}
+			boolean topIsMinimal = top != null && !top.isEmpty()
+				&& (DefaultPresets.ID_MINIMAL.equals(top.getAppliedPresetId())
+					|| "Clean / Minimal".equals(top.getAppliedPresetName()));
+			if (topIsMinimal)
+			{
+				revertLastSwitch(onFeedback);
+			}
+			else if (onFeedback != null)
+			{
+				onFeedback.accept("Already Minimal (pick another preset or Original)");
+			}
 		}
 		else if (findPresetById(DefaultPresets.ID_MINIMAL) != null)
 		{
@@ -849,15 +1007,18 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 
 	public int captureOverlayPositionsForPreset(String presetId)
 	{
-		OverlayPreset preset = findPresetById(presetId);
-		if (preset == null)
-		{
-			return 0;
-		}
 		Map<String, String> layout = layoutEngine.captureCurrentLayout();
-		preset.setOverlayPositions(layout);
-		preset.setPositionsCaptured(true);
-		preset.setApplyOverlayPositions(true);
+		synchronized (presets)
+		{
+			OverlayPreset preset = findLivePresetLocked(presetId);
+			if (preset == null)
+			{
+				return 0;
+			}
+			preset.setOverlayPositions(layout);
+			preset.setPositionsCaptured(true);
+			preset.setApplyOverlayPositions(true);
+		}
 		persistPresets();
 		scheduleFullRefresh();
 		return layout.size();
@@ -865,52 +1026,68 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 
 	public void clearOverlayPositionsForPreset(String presetId)
 	{
-		OverlayPreset preset = findPresetById(presetId);
-		if (preset == null)
+		synchronized (presets)
 		{
-			return;
+			OverlayPreset preset = findLivePresetLocked(presetId);
+			if (preset == null)
+			{
+				return;
+			}
+			preset.setOverlayPositions(Collections.emptyMap());
+			preset.setPositionsCaptured(false);
 		}
-		preset.setOverlayPositions(Collections.emptyMap());
-		preset.setPositionsCaptured(false);
 		persistPresets();
 		scheduleFullRefresh();
 	}
 
 	public void setApplyOverlayPositions(String presetId, boolean apply)
 	{
-		OverlayPreset preset = findPresetById(presetId);
-		if (preset == null)
+		synchronized (presets)
 		{
-			return;
+			OverlayPreset preset = findLivePresetLocked(presetId);
+			if (preset == null)
+			{
+				return;
+			}
+			preset.setApplyOverlayPositions(apply);
 		}
-		preset.setApplyOverlayPositions(apply);
 		persistPresets();
 		scheduleFullRefresh();
 	}
 
 	public void setPluginRule(String presetId, String pluginKey, PluginToggleState state)
 	{
-		OverlayPreset preset = findPresetById(presetId);
-		if (preset == null || PluginSafetyGuard.isProtectedKey(pluginKey))
+		if (PluginSafetyGuard.isProtectedKey(pluginKey))
 		{
 			return;
 		}
-		preset.setPluginState(PluginSafetyGuard.normalizeKey(pluginKey), state);
+		synchronized (presets)
+		{
+			OverlayPreset preset = findLivePresetLocked(presetId);
+			if (preset == null)
+			{
+				return;
+			}
+			preset.setPluginState(PluginSafetyGuard.normalizeKey(pluginKey), state);
+		}
 		persistPresets();
 		scheduleFullRefresh();
 	}
 
 	public int importEnabledPluginsIntoPreset(String presetId)
 	{
-		OverlayPreset preset = findPresetById(presetId);
-		if (preset == null)
-		{
-			return 0;
-		}
 		Map<String, PluginToggleState> captured = presetApplier.captureCurrentEnabledPlugins();
-		for (Map.Entry<String, PluginToggleState> e : captured.entrySet())
+		synchronized (presets)
 		{
-			preset.setPluginState(e.getKey(), e.getValue());
+			OverlayPreset preset = findLivePresetLocked(presetId);
+			if (preset == null)
+			{
+				return 0;
+			}
+			for (Map.Entry<String, PluginToggleState> e : captured.entrySet())
+			{
+				preset.setPluginState(e.getKey(), e.getValue());
+			}
 		}
 		persistPresets();
 		scheduleFullRefresh();
@@ -919,12 +1096,15 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 
 	public void setAutoTriggerForPreset(String presetId, ActivityTrigger trigger)
 	{
-		OverlayPreset preset = findPresetById(presetId);
-		if (preset == null)
+		synchronized (presets)
 		{
-			return;
+			OverlayPreset preset = findLivePresetLocked(presetId);
+			if (preset == null)
+			{
+				return;
+			}
+			preset.setAutoTrigger(trigger);
 		}
-		preset.setAutoTrigger(trigger);
 		contextDetector.resetDebounce();
 		persistPresets();
 		scheduleFullRefresh();
@@ -953,56 +1133,95 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		}
 		persistPresets();
 		scheduleFullRefresh();
-		return created;
+		return created.copy();
 	}
 
 	@Nullable
 	public OverlayPreset clonePreset(String sourceId)
 	{
-		OverlayPreset source = findPresetById(sourceId);
-		if (source == null)
-		{
-			return null;
-		}
-		String id = "custom-" + UUID.randomUUID().toString().substring(0, 8);
-		OverlayPreset copy = source.copyWith(id, source.getName() + " Copy", false);
-		copy.setAutoTrigger(ActivityTrigger.MANUAL_ONLY);
+		OverlayPreset copy;
 		synchronized (presets)
 		{
+			OverlayPreset source = findLivePresetLocked(sourceId);
+			if (source == null)
+			{
+				return null;
+			}
+			String id = "custom-" + UUID.randomUUID().toString().substring(0, 8);
+			copy = source.copyWith(id, source.getName() + " Copy", false);
+			copy.setAutoTrigger(ActivityTrigger.MANUAL_ONLY);
 			presets.add(copy);
 		}
 		persistPresets();
 		scheduleFullRefresh();
-		return copy;
+		return copy.copy();
 	}
 
 	public void renamePreset(String presetId, String newName)
 	{
-		OverlayPreset preset = findPresetById(presetId);
-		if (preset == null || newName == null || newName.trim().isEmpty())
+		if (newName == null || newName.trim().isEmpty())
 		{
 			return;
 		}
-		preset.setName(newName.trim());
+		synchronized (presets)
+		{
+			OverlayPreset preset = findLivePresetLocked(presetId);
+			if (preset == null)
+			{
+				return;
+			}
+			preset.setName(newName.trim());
+		}
 		persistPresets();
 		scheduleFullRefresh();
 	}
 
 	public boolean deleteCustomPreset(String presetId)
 	{
-		OverlayPreset target = findPresetById(presetId);
-		if (target == null || target.isBuiltIn())
-		{
-			return false;
-		}
 		synchronized (presets)
 		{
+			OverlayPreset target = findLivePresetLocked(presetId);
+			if (target == null || target.isBuiltIn())
+			{
+				return false;
+			}
 			presets.remove(target);
 		}
 		if (presetId.equals(activePresetId))
 		{
 			activePresetId = null;
 			storage.saveActivePresetId(null);
+		}
+		synchronized (rollbackStack)
+		{
+			boolean stackModified = false;
+			List<PresetRollback> scrubbed = new ArrayList<>(rollbackStack.size());
+			for (PresetRollback rb : rollbackStack)
+			{
+				if (presetId.equals(rb.getPreviousActivePresetId()))
+				{
+					scrubbed.add(new PresetRollback(
+						null,
+						rb.getAppliedPresetId(),
+						rb.getAppliedPresetName(),
+						rb.getCapturedAtEpochMs(),
+						rb.getPreviousPluginStates(),
+						rb.isOverlayPositionsModified(),
+						rb.getPreviousOverlayPositions()
+					));
+					stackModified = true;
+				}
+				else
+				{
+					scrubbed.add(rb);
+				}
+			}
+			if (stackModified)
+			{
+				rollbackStack.clear();
+				rollbackStack.addAll(scrubbed);
+				storage.saveRollbackStack(rollbackStack);
+			}
 		}
 		persistPresets();
 		scheduleFullRefresh();
@@ -1020,6 +1239,14 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 		{
 			activePresetId = null;
 			storage.saveActivePresetId(null);
+		}
+		synchronized (rollbackStack)
+		{
+			if (!rollbackStack.isEmpty())
+			{
+				rollbackStack.clear();
+				storage.saveRollbackStack(rollbackStack);
+			}
 		}
 		contextDetector.resetDebounce();
 		persistPresets();
@@ -1051,7 +1278,13 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	{
 		List<OverlayPreset> snap = getPresetsSnapshot();
 		storage.savePresets(snap);
-		statusOverlay.rebuildMenuEntries(snap);
+		clientThread.invokeLater(() ->
+		{
+			if (running)
+			{
+				statusOverlay.rebuildMenuEntries(snap);
+			}
+		});
 	}
 
 	private void recordLastAction(String summary, String tooltip)
@@ -1113,7 +1346,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	private void scheduleFullRefresh()
 	{
 		ActivityOverlayPresetsPanel target = panel;
-		if (target != null)
+		if (running && target != null)
 		{
 			SwingUtilities.invokeLater(target::refresh);
 		}
@@ -1122,7 +1355,7 @@ public class ActivityOverlayPresetsPlugin extends Plugin
 	private void scheduleHeaderAndAutoRefresh()
 	{
 		ActivityOverlayPresetsPanel target = panel;
-		if (target != null)
+		if (running && target != null)
 		{
 			SwingUtilities.invokeLater(target::refreshLiveContext);
 		}

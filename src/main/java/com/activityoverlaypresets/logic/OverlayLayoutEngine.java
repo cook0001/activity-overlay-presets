@@ -9,6 +9,7 @@ import java.util.Objects;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import lombok.Value;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.ui.overlay.Overlay;
@@ -17,6 +18,13 @@ import net.runelite.client.ui.overlay.OverlayManager;
 @Singleton
 public class OverlayLayoutEngine
 {
+	@Value
+	public static class ResetResult
+	{
+		int removedCount;
+		int snapCornerCount;
+	}
+
 	public static final String RUNELITE_GROUP = "runelite";
 	private static final String RUNELITE_PREFIX = RUNELITE_GROUP + ".";
 	private static final String SNAPCORNER_PREFIX = "snapcorner_";
@@ -134,32 +142,47 @@ public class OverlayLayoutEngine
 		return snapshot;
 	}
 
+	public static Map<String, String> normalizeLayoutKeys(@Nullable Map<String, String> raw)
+	{
+		if (raw == null || raw.isEmpty())
+		{
+			return Collections.emptyMap();
+		}
+		Map<String, String> normalized = new LinkedHashMap<>();
+		for (Map.Entry<String, String> entry : raw.entrySet())
+		{
+			String key = stripGroupPrefix(entry.getKey());
+			if (!isOverlayLayoutKey(key))
+			{
+				continue;
+			}
+			normalized.put(key, entry.getValue());
+		}
+		return normalized;
+	}
+
 	/**
 	 * Writes a previously captured overlay position snapshot to ConfigManager without reloading yet.
 	 */
 	public int writeLayoutConfig(Map<String, String> targetLayout)
 	{
-		Map<String, String> safeTarget = targetLayout != null ? targetLayout : Collections.emptyMap();
+		Map<String, String> normalizedTarget = normalizeLayoutKeys(targetLayout);
 		Map<String, String> current = captureCurrentLayout();
 
 		int changed = 0;
 		for (String existingKey : current.keySet())
 		{
-			if (isOverlayLayoutKey(existingKey) && !safeTarget.containsKey(existingKey))
+			if (isOverlayLayoutKey(existingKey) && !normalizedTarget.containsKey(existingKey))
 			{
 				configManager.unsetConfiguration(RUNELITE_GROUP, existingKey);
 				changed++;
 			}
 		}
 
-		for (Map.Entry<String, String> entry : safeTarget.entrySet())
+		for (Map.Entry<String, String> entry : normalizedTarget.entrySet())
 		{
-			String key = stripGroupPrefix(entry.getKey());
+			String key = entry.getKey();
 			String val = entry.getValue();
-			if (!isOverlayLayoutKey(key))
-			{
-				continue;
-			}
 			if (val == null || val.isEmpty())
 			{
 				if (current.containsKey(key))
@@ -184,12 +207,18 @@ public class OverlayLayoutEngine
 	 */
 	public int resetAllOverlayPositions(@Nullable Overlay ownedOverlay)
 	{
+		return resetAllOverlayPositionsDetailed(ownedOverlay).getRemovedCount();
+	}
+
+	public ResetResult resetAllOverlayPositionsDetailed(@Nullable Overlay ownedOverlay)
+	{
 		List<String> keys = configManager.getConfigurationKeys(RUNELITE_PREFIX);
 		if (keys == null || keys.isEmpty())
 		{
-			return 0;
+			return new ResetResult(0, 0);
 		}
 		int removed = 0;
+		int snapCorners = 0;
 		for (String fullKey : keys)
 		{
 			String subKey = stripGroupPrefix(fullKey);
@@ -197,18 +226,21 @@ public class OverlayLayoutEngine
 			{
 				configManager.unsetConfiguration(RUNELITE_GROUP, subKey);
 				removed++;
+				if (subKey.startsWith(SNAPCORNER_PREFIX))
+				{
+					snapCorners++;
+				}
 			}
 		}
 		if (removed > 0)
 		{
 			reloadActiveOverlays(ownedOverlay);
 		}
-		return removed;
+		return new ResetResult(removed, snapCorners);
 	}
 
 	/**
-	 * Reloads all active RuneLite overlays, WidgetOverlays, and snap corners from ConfigManager,
-	 * and triggers rebuildOverlayLayers() via re-registering an owned overlay when provided.
+	 * Reloads active RuneLite overlays from ConfigManager by firing ProfileChanged.
 	 */
 	public void reloadActiveOverlays(@Nullable Overlay ownedOverlay)
 	{
@@ -217,11 +249,6 @@ public class OverlayLayoutEngine
 			return;
 		}
 		overlayManager.onProfileChanged(new ProfileChanged());
-		if (ownedOverlay != null && overlayManager.remove(ownedOverlay))
-		{
-			// add() triggers OverlayManager.rebuildOverlayLayers() so preferredPosition changes take effect immediately
-			overlayManager.add(ownedOverlay);
-		}
 	}
 
 	public int applyLayout(Map<String, String> targetLayout, @Nullable Overlay ownedOverlay)

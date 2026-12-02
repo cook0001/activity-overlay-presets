@@ -40,6 +40,7 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -99,15 +100,21 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 	private final JButton[] pluginFilterButtons = new JButton[PluginFilter.values().length];
 
 	private final ViewportWidthPanel presetsBodyPanel = new ViewportWidthPanel();
+	private final ViewportWidthPanel presetsCardsPanel = new ViewportWidthPanel();
 	private final ViewportWidthPanel editBodyPanel = new ViewportWidthPanel();
 	private final ViewportWidthPanel autoBodyPanel = new ViewportWidthPanel();
 	private final JPanel liveContextCardHolder = new JPanel(new BorderLayout());
+	private final Timer toastClearTimer;
 
+	private JPanel createAndResetCard;
 	private JScrollPane activeScrollPane;
 	private int activeTabIndex;
 	private String editingPresetId;
 	private PluginFilter activePluginFilter = PluginFilter.ALL;
 	private boolean suppressComboEvents;
+	private boolean disposed;
+	private String activeToastText;
+	private long toastExpiresAtMs;
 
 	public ActivityOverlayPresetsPanel(
 		ActivityOverlayPresetsPlugin plugin,
@@ -120,6 +127,17 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		this.storage = storage;
 
 		this.activeTabIndex = storage.loadSelectedTab();
+
+		this.toastClearTimer = new Timer(3500, e ->
+		{
+			if (!disposed)
+			{
+				activeToastText = null;
+				toastExpiresAtMs = 0L;
+				updateHeaderState();
+			}
+		});
+		this.toastClearTimer.setRepeats(false);
 
 		setLayout(new BorderLayout());
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -134,6 +152,8 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 	public void dispose()
 	{
+		disposed = true;
+		toastClearTimer.stop();
 	}
 
 	private JPanel buildHeader()
@@ -288,6 +308,11 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 			pluginFilterButtons[i] = btn;
 		}
 		updateFilterButtonStyles();
+
+		presetsCardsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+		createAndResetCard = buildCreateAndResetCard();
+		presetsBodyPanel.add(presetsCardsPanel);
+		presetsBodyPanel.add(createAndResetCard);
 	}
 
 	private void updateFilterButtonStyles()
@@ -453,6 +478,10 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 	public void refreshLiveContext()
 	{
+		if (disposed)
+		{
+			return;
+		}
 		updateHeaderState();
 		if (activeTabIndex == 2)
 		{
@@ -462,6 +491,10 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 	public void refresh()
 	{
+		if (disposed)
+		{
+			return;
+		}
 		int savedScroll = activeScrollPane != null ? activeScrollPane.getVerticalScrollBar().getValue() : 0;
 		updateHeaderState();
 		syncEditPresetCombo();
@@ -530,11 +563,20 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 		originalBtn.setForeground(hasBaseline ? SKY : TEXT_MUTED);
 		originalBtn.setBackground(hasBaseline ? new Color(28, 50, 68) : CARD_ALT_BG);
 
-		String lastSummary = plugin.getLastActionSummary();
-		if (lastSummary != null && !lastSummary.isEmpty())
+		if (activeToastText != null && System.currentTimeMillis() < toastExpiresAtMs)
 		{
-			statusBarLabel.setText(clip(lastSummary, 31));
-			statusBarLabel.setToolTipText(plugin.getLastActionTooltip());
+			statusBarLabel.setText(clip(activeToastText, 31));
+			statusBarLabel.setToolTipText(activeToastText);
+		}
+		else
+		{
+			activeToastText = null;
+			String lastSummary = plugin.getLastActionSummary();
+			if (lastSummary != null && !lastSummary.isEmpty())
+			{
+				statusBarLabel.setText(clip(lastSummary, 31));
+				statusBarLabel.setToolTipText(plugin.getLastActionTooltip());
+			}
 		}
 
 		if (!config.enableAutoSwitch())
@@ -608,20 +650,19 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 	private void rebuildPresetsBody()
 	{
-		presetsBodyPanel.removeAll();
+		presetsCardsPanel.removeAll();
 		String activeId = plugin.getActivePresetId();
 		List<OverlayPreset> all = plugin.getPresetsSnapshot();
 
 		for (OverlayPreset preset : all)
 		{
 			boolean isActive = preset.getId().equals(activeId);
-			presetsBodyPanel.add(buildPresetCard(preset, isActive));
-			presetsBodyPanel.add(Box.createVerticalStrut(6));
+			presetsCardsPanel.add(buildPresetCard(preset, isActive));
+			presetsCardsPanel.add(Box.createVerticalStrut(6));
 		}
 
-		presetsBodyPanel.add(buildCreateAndResetCard());
-		presetsBodyPanel.revalidate();
-		presetsBodyPanel.repaint();
+		presetsCardsPanel.revalidate();
+		presetsCardsPanel.repaint();
 	}
 
 	private JPanel buildPresetCard(OverlayPreset preset, boolean isActive)
@@ -1176,8 +1217,15 @@ public class ActivityOverlayPresetsPanel extends PluginPanel
 
 	private void showToast(String message)
 	{
+		if (disposed || message == null)
+		{
+			return;
+		}
+		activeToastText = message;
+		toastExpiresAtMs = System.currentTimeMillis() + 3500L;
 		statusBarLabel.setText(clip(message, 31));
 		statusBarLabel.setToolTipText(message);
+		toastClearTimer.restart();
 	}
 
 	private static String shortTrigger(ActivityTrigger t)

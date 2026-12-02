@@ -3,10 +3,13 @@ package com.activityoverlaypresets.model;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import javax.annotation.Nullable;
 
 public class PresetRollback
 {
 	private String previousActivePresetId;
+	@Nullable
+	private String appliedPresetId;
 	private String appliedPresetName;
 	private long capturedAtEpochMs;
 	private Map<String, Boolean> previousPluginStates;
@@ -27,7 +30,28 @@ public class PresetRollback
 		boolean overlayPositionsModified,
 		Map<String, String> previousOverlayPositions)
 	{
+		this(
+			previousActivePresetId,
+			null,
+			appliedPresetName,
+			capturedAtEpochMs,
+			previousPluginStates,
+			overlayPositionsModified,
+			previousOverlayPositions
+		);
+	}
+
+	public PresetRollback(
+		String previousActivePresetId,
+		@Nullable String appliedPresetId,
+		String appliedPresetName,
+		long capturedAtEpochMs,
+		Map<String, Boolean> previousPluginStates,
+		boolean overlayPositionsModified,
+		Map<String, String> previousOverlayPositions)
+	{
 		this.previousActivePresetId = previousActivePresetId;
+		this.appliedPresetId = appliedPresetId;
 		this.appliedPresetName = appliedPresetName != null ? appliedPresetName : "";
 		this.capturedAtEpochMs = capturedAtEpochMs;
 		this.previousPluginStates = previousPluginStates != null
@@ -42,6 +66,12 @@ public class PresetRollback
 	public String getPreviousActivePresetId()
 	{
 		return previousActivePresetId;
+	}
+
+	@Nullable
+	public String getAppliedPresetId()
+	{
+		return appliedPresetId;
 	}
 
 	public String getAppliedPresetName()
